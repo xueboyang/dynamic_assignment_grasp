@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="conveyor_ur5">
+  <link name="base_link" />
+  <link name="shoulder_link" />
+  <joint name="shoulder_pan_joint" type="revolute">
+    <parent link="base_link" />
+    <child link="shoulder_link" />
+    <origin xyz="0 0 0.089159" rpy="0 0 3.141592653589793" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.283185307179586" upper="6.283185307179586" velocity="2" effort="150" />
+  </joint>
+  <link name="upper_arm_link" />
+  <joint name="shoulder_lift_joint" type="revolute">
+    <parent link="shoulder_link" />
+    <child link="upper_arm_link" />
+    <origin xyz="0 0 0" rpy="1.5707963267948966 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.283185307179586" upper="6.283185307179586" velocity="2" effort="150" />
+  </joint>
+  <link name="forearm_link" />
+  <joint name="elbow_joint" type="revolute">
+    <parent link="upper_arm_link" />
+    <child link="forearm_link" />
+    <origin xyz="-0.425 0 0" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-3.141592653589793" upper="3.141592653589793" velocity="2" effort="150" />
+  </joint>
+  <link name="wrist_1_link" />
+  <joint name="wrist_1_joint" type="revolute">
+    <parent link="forearm_link" />
+    <child link="wrist_1_link" />
+    <origin xyz="-0.39225 0 0.10915" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.283185307179586" upper="6.283185307179586" velocity="2" effort="28" />
+  </joint>
+  <link name="wrist_2_link" />
+  <joint name="wrist_2_joint" type="revolute">
+    <parent link="wrist_1_link" />
+    <child link="wrist_2_link" />
+    <origin xyz="0 -0.09465 0" rpy="1.5707963267948966 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.283185307179586" upper="6.283185307179586" velocity="2" effort="28" />
+  </joint>
+  <link name="wrist_3_link" />
+  <joint name="wrist_3_joint" type="revolute">
+    <parent link="wrist_2_link" />
+    <child link="wrist_3_link" />
+    <origin xyz="0 0.0823 0" rpy="-1.5707963267948966 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.283185307179586" upper="6.283185307179586" velocity="2" effort="28" />
+  </joint>
+  <link name="tool0" />
+  <joint name="gripper_tcp" type="fixed">
+    <parent link="wrist_3_link" />
+    <child link="tool0" />
+    <origin xyz="0 0 0.09" rpy="0 0 0" />
+  </joint>
+</robot>

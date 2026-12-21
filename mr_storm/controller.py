@@ -1,0 +1,213 @@
+"""Clocked conveyor targets and feedback for the original MR-STORM solvers."""
+import csv
+import json
+import math
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from conveyor_scene.kinematics import Limits, SerialArm
+from projects_root.experiments.utils.summarize_experiment import summarize_run
+from projects_root.experiments.utils.timing_results import timing_rows
+from projects_root.projects.dynamic_obs.dynamic_obs_predictor.neighbor_pruning import NeighborPruning
+
+
+def errors(actual, goal):
+    position = np.linalg.norm(actual[:3, 3]-goal[:3, 3])
+    rotation = Rotation.from_matrix(actual[:3, :3].T @ goal[:3, :3]).magnitude()
+    return float(position), float(rotation)
+
+
+def validate(config, options, hz):
+    NeighborPruning(**options['neighbor_pruning'])
+    for key in ('iterations', 'particles', 'horizon'):
+        if type(options[key]) is not int or options[key] < 1:
+            raise ValueError(f'{key} must be a positive integer')
+    if options['particles'] < 10 or not 5 <= options['horizon'] < 100:
+        raise ValueError('Use at least 10 particles and 5–99 steps for the CUDA rollout')
+    for key in ('lift_height', 'approach_height', 'grasp_tolerance_m', 'grasp_tolerance_rad',
+                'close_duration', 'descent_duration'):
+        if not math.isfinite(options[key]) or options[key] <= 0:
+            raise ValueError(f'Invalid {key}')
+    if not options['descent_duration'] < config.grasp_offset < config.task_duration-options['close_duration']:
+        raise ValueError('Allow time for approach, descent, closing and lift')
+    if config.planning_lead <= 0 or config.prediction_horizon >= config.task_duration + config.post_task_wait:
+        raise ValueError('Require positive planning lead and one pending assignment per arm')
+    config.validate_sampling(hz)
+
+
+class GraspPlanner:
+    def __init__(self, workspaces, layout, config, options, initial_states, hz, object_count, scene=None):
+        validate(config, options, hz)
+        if not layout or not layout.get('belts'):
+            raise ValueError('The source planner requires calibrated robot_workspaces.json and belt geometry')
+        if len(workspaces) < 2:
+            raise ValueError('MR-STORM multi-arm mode requires at least two UR5 arms')
+        self.models = {}
+        self.states = {}
+        self.options = options
+        self.scene = scene
+        self.requests = {}
+        self.failed_pairs = {}
+        self.records = []
+        self.retry_delay = config.update_interval
+        self.stats = {'system_stats': defaultdict(list)}
+        for name, data in workspaces.items():
+            required = {'axes', 'points', 'home', 'q_ref', 'joint_limits', 'base_pose'}
+            if required - data.keys():
+                raise ValueError(f'{name}: missing calibration fields {sorted(required-data.keys())}')
+            model = SerialArm(data['axes'], data['points'], data['home'], data['q_ref'],
+                              Limits(**data['joint_limits']))
+            self.models[name] = model
+            initial = (initial_states or {}).get(name, {})
+            self.states[name] = (np.array(initial.get('q', model.q_ref), float),
+                                 np.array(initial.get('dq', np.zeros(6)), float))
+            self.stats['agent_'+name] = defaultdict(list)
+        from .native import NativeFleet
+        self.fleet = NativeFleet(self.models, workspaces, layout['belts'], options, 1/hz, object_count)
+        self.moving = set()
+
+    def available(self, pair, now):
+        return self.failed_pairs.get(pair, 0.) <= now+1e-6
+
+    def cancel(self, task_id):
+        self.requests.pop(task_id, None)
+
+    def update(self, assignments, revision, now):
+        rejected = []
+        for item in assignments:
+            name = item['robot_id']
+            target = np.asarray(item['selected_target']['tcp_transform'], float)
+            task_id = item['task_id']
+            if not (now <= item['task_start_time'] < item['grasp_time'] <= item['prediction_valid_until']+1e-6):
+                rejected.append(dict(task_id=task_id, reason='INVALID_INTERCEPTION_TIME'))
+                continue
+            model = self.models[name]
+            try:
+                # Screen impossible requests before dispatch. IK is never the control policy.
+                q_goal = model.ik(target, self.states[name][0])
+                raised = target.copy()
+                raised[2, 3] += self.options['lift_height']
+                model.ik(raised, q_goal)
+            except ValueError:
+                rejected.append(dict(task_id=task_id, reason='IK_UNREACHABLE'))
+                self.failed_pairs[item['object_id'], name] = now+self.retry_delay
+                continue
+            item['trajectory_revision'] = revision
+            item['trajectory_file'] = 'joint_trajectories.jsonl'
+            self.requests[task_id] = item
+        return rejected
+
+    def observe(self, frame):
+        if self.scene is not None:
+            self.states = {name: arm.state() for name, arm in self.scene.arms.items()}
+        self.poses = {}
+        for name, model in self.models.items():
+            q, dq = self.states[name]
+            if q.shape != (6,) or dq.shape != (6,) or not np.isfinite([q, dq]).all():
+                raise ValueError(f'{name}: invalid six-axis UR5 feedback')
+            tcp = model.fk(q)
+            self.poses[name] = tcp
+            meta = dict(tphysics=frame.time, w_step=frame.frame)
+            self.stats['agent_'+name]['link_target_poses'].append((meta, ({'tool0': (tcp[:3, 3],)},)))
+
+    def at_grasp(self, task, observation):
+        target = self.requests[task.task_id]['selected_target']
+        pose = np.array(target['tcp_transform'], dtype=float)
+        pose[:3, 3] += observation.pose.position - np.array(target['object_position_m'])
+        predicted = Rotation.from_quat(np.asarray(target['object_quaternion_wxyz'])[[1, 2, 3, 0]])
+        pose[:3, :3] = (observation.pose.rotation * predicted.inv()).as_matrix() @ pose[:3, :3]
+        position, rotation = errors(self.poses[task.robot_id], pose)
+        return position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']
+
+    def _target(self, task, now):
+        item = self.requests[task.task_id]
+        goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
+        remaining = task.grasp_time-now
+        if remaining > 1e-6:
+            phase = 'approach' if remaining > self.options['descent_duration'] else 'descend'
+            goal[2, 3] += self.options['approach_height'] * min(1., remaining/self.options['descent_duration'])
+        elif -remaining < self.options['close_duration']-1e-6:
+            phase = 'close'
+        else:
+            phase = 'lift'
+            goal[2, 3] += self.options['lift_height']
+        position, rotation = errors(self.poses[task.robot_id], goal)
+        return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
+                    task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
+                    width_m=.045 if phase in ('close', 'lift') else .09)
+
+    def _hold(self, name):
+        q = self.states[name][0]
+        self.states[name] = (q, np.zeros(6))
+        if self.scene is not None:
+            self.scene.arms[name].command(*self.states[name])
+            self.scene.arms[name].set_width(.09)
+
+    def control(self, frame, active, result):
+        commands = {}
+        for task in active.values():
+            if task.failure_reason is not None:
+                continue
+            if not task.grasp_checked and task.object_id not in frame.objects:
+                task.failure_reason = 'OBJECT_OBSERVATION_LOST'
+                task.status = 'FAILED_IN_REPLAY'
+                task.grasp_checked = True
+                result.events.append(dict(event=task.failure_reason, task_id=task.task_id, time=frame.time))
+                continue
+            commands[task.robot_id] = self._target(task, frame.time)
+        for name in self.moving - commands.keys():
+            self._hold(name)
+        outputs = self.fleet.step(frame, self.states, commands, self.stats)
+        self.moving = set()
+        for name, command in commands.items():
+            row = dict(time_s=frame.time, robot_id=name, task_id=command['task_id'],
+                       revision=command['revision'], object_id=command['object_id'], phase=command['phase'],
+                       target_world=command['goal'].tolist(), tcp_world_m=self.poses[name][:3, 3].tolist(),
+                       position_error_m=command['position_error_m'], rotation_error_rad=command['rotation_error_rad'])
+            action = outputs[name]
+            if action is None:
+                self._hold(name)
+                row.update(status='HOLD_INFEASIBLE', gripper_width_m=.09)
+                result.events.append(dict(event='MPC_HOLD', task_id=command['task_id'], time=frame.time))
+            else:
+                q, dq = action['q'], action['dq']
+                if self.scene is None:
+                    self.states[name] = (q, dq)
+                else:
+                    arm = self.scene.arms[name]
+                    arm.command(q, dq)
+                    arm.set_width(command['width_m'])
+                self.moving.add(name)
+                row.update(status='COMMAND', q_rad=q.tolist(), dq_rad_s=dq.tolist(),
+                           ddq_rad_s2=action['ddq'].tolist(), gripper_width_m=command['width_m'],
+                           best_acceleration=action['best_acceleration'],
+                           planned_ee_path_length_m=action['planned_ee_path_length_m'],
+                           mpc_wall_ms=action['mpc_wall_ms'])
+            self.records.append(row)
+
+    def write(self, directory):
+        root = Path(directory)
+        with (root/'joint_trajectories.jsonl').open('w', encoding='utf-8') as out:
+            for row in self.records:
+                out.write(json.dumps(row, allow_nan=False)+'\n')
+        context = dict(n_arms=len(self.models), task_type='conveyor', alg='MR-STORM',
+                       variant_tag=self.options['neighbor_pruning']['mode'],
+                       mppi_n_iters=self.options['iterations'], mppi_num_particles=self.options['particles'],
+                       state_source='isaac' if self.scene is not None else 'command_replay')
+        summary = summarize_run(self.stats, context)
+        with (root/'experiment_summary.csv').open('w', newline='', encoding='utf-8-sig') as out:
+            writer = csv.DictWriter(out, fieldnames=list(summary))
+            writer.writeheader()
+            writer.writerow(summary)
+        with (root/'rollout_timings.csv').open('w', newline='', encoding='utf-8-sig') as out:
+            fields = dict.fromkeys(key for row in timing_rows(self.stats, context) for key in row)
+            writer = csv.DictWriter(out, fieldnames=list(fields) or ['stage'])
+            writer.writeheader()
+            writer.writerows(timing_rows(self.stats, context))
+        return dict(config=self.options, backend='curobo.ParallelMPPI', control_steps=len(self.records),
+                    commands=sum(row['status']=='COMMAND' for row in self.records),
+                    holds=sum(row['status']=='HOLD_INFEASIBLE' for row in self.records),
+                    physical_execution=self.scene is not None and any(row['status']=='COMMAND' for row in self.records))

@@ -1,0 +1,522 @@
+{
+  "third_party/curobo/LICENSE": {
+    "source": "curobo/LICENSE",
+    "sha256": "797d1e69fe7fd1c502e87af12c5a0ed08a84c7a8a22af1c7a3589cbfadff4364"
+  },
+  "third_party/curobo/LICENSE_ASSETS": {
+    "source": "curobo/LICENSE_ASSETS",
+    "sha256": "208e6ee6488630aaba4d9f06113844f58c8867d3be6348c122a6aa8b9e2409c1"
+  },
+  "third_party/curobo/LICENSE_RESEARCH": {
+    "source": "curobo/LICENSE_RESEARCH",
+    "sha256": "116003e4ca9a022b3ce8b20798f08d45c93b64c217b95eb638d4b505720d15d4"
+  },
+  "third_party/curobo/MANIFEST.in": {
+    "source": "curobo/MANIFEST.in",
+    "sha256": "6a55edf7c5014648234c97a1d2fbe6346edfe082e7c17c343cd05ea3cb0437e7"
+  },
+  "third_party/curobo/pyproject.toml": {
+    "source": "curobo/pyproject.toml",
+    "sha256": "98b6ea8e8bdeb3c5061ae0e60cd346d6d4839a21995d9b0a74b0d5a000c10192"
+  },
+  "third_party/curobo/setup.cfg": {
+    "source": "curobo/setup.cfg",
+    "sha256": "a137b0f2409b7a343fad1955e5ecccf5d07bbe91661ab1159ed1181b28f6dc49"
+  },
+  "third_party/curobo/setup.py": {
+    "source": "curobo/setup.py",
+    "sha256": "e80a5c5fbbbe8acf8dbcb20aa551bbc23cf45b89ff7eff0a4a146fa37ce1cf0e"
+  },
+  "third_party/curobo/README.md": {
+    "source": "curobo/README.md",
+    "sha256": "555fe81a652fbee668d3695e23240c8cb04397935ea5af90a37e9708445468fe"
+  },
+  "third_party/curobo/src/curobo/curobolib/ls.py": {
+    "source": "curobo/src/curobo/curobolib/ls.py",
+    "sha256": "308e7df32ecf6aff238b4efdc29c9668730db6e69566909b81673e187575d433"
+  },
+  "third_party/curobo/src/curobo/util_file.py": {
+    "source": "curobo/src/curobo/util_file.py",
+    "sha256": "fab5c0387279d6b4da314de5e3146d0527db486da281ee09a2b815c3b1b35a19"
+  },
+  "third_party/curobo/src/curobo/util/logger.py": {
+    "source": "curobo/src/curobo/util/logger.py",
+    "sha256": "3a9804a45bb2526a2eb01e432c574e3299bb689a5c93c415505b5799df356c13"
+  },
+  "third_party/curobo/src/curobo/util/__init__.py": {
+    "source": "curobo/src/curobo/util/__init__.py",
+    "sha256": "b9c5b3bddaab7de6c5aaee2289205552ce75466f30ea81a098afb7473200eef6"
+  },
+  "third_party/curobo/src/curobo/__init__.py": {
+    "source": "curobo/src/curobo/__init__.py",
+    "sha256": "184595d417850c97d870de7bb5d780470ddf7fe17c774fbc9fb4d4c78b3e0ba4"
+  },
+  "third_party/curobo/src/curobo/curobolib/__init__.py": {
+    "source": "curobo/src/curobo/curobolib/__init__.py",
+    "sha256": "9946fbf4864cb0a9b516ee7a13719b253788302a81d304e5b5373120ee4f3e39"
+  },
+  "third_party/curobo/src/curobo/curobolib/opt.py": {
+    "source": "curobo/src/curobo/curobolib/opt.py",
+    "sha256": "963aeea3c8e42528bebb0f9c5d827b4316b4881374f73eca91128844ceef57c0"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/world_mesh.py": {
+    "source": "curobo/src/curobo/geom/sdf/world_mesh.py",
+    "sha256": "52a45886651f0035c1f4fa4f55df35b09a0edb80a3370e882a022bea2a1a05fa"
+  },
+  "third_party/curobo/src/curobo/util/warp.py": {
+    "source": "curobo/src/curobo/util/warp.py",
+    "sha256": "4c9ec6eea7114fd0c3eff635755beb42a0c73125c5f765ae10ee4462e487aa68"
+  },
+  "third_party/curobo/src/curobo/types/base.py": {
+    "source": "curobo/src/curobo/types/base.py",
+    "sha256": "25f5a28889a619bf1a6f1aaec9f8b2a18d0449668137a5390bccfd50b46a5906"
+  },
+  "third_party/curobo/src/curobo/types/__init__.py": {
+    "source": "curobo/src/curobo/types/__init__.py",
+    "sha256": "b9c5b3bddaab7de6c5aaee2289205552ce75466f30ea81a098afb7473200eef6"
+  },
+  "third_party/curobo/src/curobo/types/math.py": {
+    "source": "curobo/src/curobo/types/math.py",
+    "sha256": "6865d911444ddc5ee8e10e86e12eebf757e36793ed07cf6c5d733d1e0a1ab9a4"
+  },
+  "third_party/curobo/src/curobo/types/tensor.py": {
+    "source": "curobo/src/curobo/types/tensor.py",
+    "sha256": "20d97ab1c56bdd7259c397acaaa54f040e67ba9b371993437aa66322dadd0e88"
+  },
+  "third_party/curobo/src/curobo/util/torch_utils.py": {
+    "source": "curobo/src/curobo/util/torch_utils.py",
+    "sha256": "70016c1ab06ca3bf85d57b8b8dbef1cc5e1a6dea7a5d9042fa908591ba49d606"
+  },
+  "third_party/curobo/src/curobo/util/tensor_util.py": {
+    "source": "curobo/src/curobo/util/tensor_util.py",
+    "sha256": "3e994b50dbeefdf70c0207a9ab01bc9a70adad02341b06b7c468fcfdd3e5b536"
+  },
+  "third_party/curobo/src/curobo/util/helpers.py": {
+    "source": "curobo/src/curobo/util/helpers.py",
+    "sha256": "8f35b110b3282d94396d5cbd039e063b99d8f9287056de4e17167300ef992087"
+  },
+  "third_party/curobo/src/curobo/geom/transform.py": {
+    "source": "curobo/src/curobo/geom/transform.py",
+    "sha256": "a176512017060d6989400a749e42602cb1c88481159dfab1e9b11c98516e5acd"
+  },
+  "third_party/curobo/src/curobo/geom/__init__.py": {
+    "source": "curobo/src/curobo/geom/__init__.py",
+    "sha256": "abecac8892e55a6694a9d9341021d90ef300e1a290d766e2ea4fe53b1ab0471d"
+  },
+  "third_party/curobo/src/curobo/geom/types.py": {
+    "source": "curobo/src/curobo/geom/types.py",
+    "sha256": "ec812b2bfc0997d4676a3573132c9d9fd53019713be470879adeb4921fa4d19d"
+  },
+  "third_party/curobo/src/curobo/types/camera.py": {
+    "source": "curobo/src/curobo/types/camera.py",
+    "sha256": "395fa4ba0936c64bfc82bf945c861957c5f49ceeb212183c1dfd57105662ace6"
+  },
+  "third_party/curobo/src/curobo/geom/cv.py": {
+    "source": "curobo/src/curobo/geom/cv.py",
+    "sha256": "b132b31ce53f4ea24335dc66cf1986a50442979d7d54f848e983c00483cd316b"
+  },
+  "third_party/curobo/src/curobo/geom/sphere_fit.py": {
+    "source": "curobo/src/curobo/geom/sphere_fit.py",
+    "sha256": "aa3b5a4e2a80d8845de78798b091f340646d7340c70626372324d62433cebd87"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/world.py": {
+    "source": "curobo/src/curobo/geom/sdf/world.py",
+    "sha256": "b5d05bff2ef792a0e2d8d8b4a83f19ffdcd8b6abbbb5561b6504edffb7c8a70b"
+  },
+  "third_party/curobo/src/curobo/curobolib/geom.py": {
+    "source": "curobo/src/curobo/curobolib/geom.py",
+    "sha256": "9150b2ee4de342619499f22ada7b29bb90eed9ea675bd350dd8ae79198a4223a"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/__init__.py": {
+    "source": "curobo/src/curobo/geom/sdf/__init__.py",
+    "sha256": "4808b4dcfbe7bc08b6054ec98037b311561dbe277f8b79c7e5dc1377216e66b1"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/warp_primitives.py": {
+    "source": "curobo/src/curobo/geom/sdf/warp_primitives.py",
+    "sha256": "afc55c7e64c34c7ff6eeb29ae1aa10ec03624fc2dfb7c5f8ef495d9b12355925"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/warp_sdf_fns_deprecated.py": {
+    "source": "curobo/src/curobo/geom/sdf/warp_sdf_fns_deprecated.py",
+    "sha256": "8ff22d0ddc94227d05ff8e2144748b9243f04f231f5b309fb3ab42666a0bec2e"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/warp_sdf_fns.py": {
+    "source": "curobo/src/curobo/geom/sdf/warp_sdf_fns.py",
+    "sha256": "a6678382aae92e4ada7e0f62d87d77a2c2ca5c75057699eb08e1b2200bf2cead"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/custom/arm_base/dynamic_obs_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/custom/arm_base/dynamic_obs_cost.py",
+    "sha256": "b1278b36cea5a57afe0f7e79b09656cfd6f709d25656e7528f7b8c4df1a768f9"
+  },
+  "third_party/curobo/src/curobo/rollout/dynamics_model/kinematic_model.py": {
+    "source": "curobo/src/curobo/rollout/dynamics_model/kinematic_model.py",
+    "sha256": "0b78fc6fbb31e84c257de7a73d8f526f81282bd2ebb4a90425da0c726ec55f0a"
+  },
+  "third_party/curobo/src/curobo/util/rollout_timing.py": {
+    "source": "curobo/src/curobo/util/rollout_timing.py",
+    "sha256": "f4f24bdddf66610edde9d52a8c0be9a1b924548cf9290d82804f537732b37cf3"
+  },
+  "third_party/curobo/src/curobo/util/state_filter.py": {
+    "source": "curobo/src/curobo/util/state_filter.py",
+    "sha256": "a578e58b88005a361917b2e2928ee2538118db9969adb1023a1d32cffeef9d12"
+  },
+  "third_party/curobo/src/curobo/types/state.py": {
+    "source": "curobo/src/curobo/types/state.py",
+    "sha256": "18304737d142b4c9a572c65bc480e812f12cff40eb1a39a68b1bf441f6cc5ffb"
+  },
+  "third_party/curobo/src/curobo/types/enum.py": {
+    "source": "curobo/src/curobo/types/enum.py",
+    "sha256": "d7f438157def644134ccaf8acf4b2456e0275c51740480c88c0280c05989dc2d"
+  },
+  "third_party/curobo/src/curobo/types/robot.py": {
+    "source": "curobo/src/curobo/types/robot.py",
+    "sha256": "375051c0893dc422f55d727b2294f06e6c057a6c0ecbbb718e8ebe324a8a940e"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/types.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/types.py",
+    "sha256": "4ea764f467c2dc86fa854748fdecf057dc7d929ba144a13f8df33ca3ddb747f3"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/__init__.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/__init__.py",
+    "sha256": "c77cbd31c9ca8f37116767702841be1b806cc975261e7bfa780b04ee74abe0dd"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/cuda_robot_model.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/cuda_robot_model.py",
+    "sha256": "3ebf45845292a044c2999290a1ead6a5147f09e4cc509174459f6309df594201"
+  },
+  "third_party/curobo/src/curobo/types/file_path.py": {
+    "source": "curobo/src/curobo/types/file_path.py",
+    "sha256": "c3b3d6deb7efeefef547348d08e760a49b6c0de18e90f591af13e8c7b5bd3548"
+  },
+  "third_party/curobo/src/curobo/curobolib/kinematics.py": {
+    "source": "curobo/src/curobo/curobolib/kinematics.py",
+    "sha256": "71c535b8983ff9f3dd41136755c95d65e5e15f1b1ca936ec76f74fcad2d4b6d6"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/util.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/util.py",
+    "sha256": "1da1dd6efd87814bca9dc6cb785aa8b9577101c463f3e49022c6123c6a6e3c39"
+  },
+  "third_party/curobo/src/curobo/util/xrdf_utils.py": {
+    "source": "curobo/src/curobo/util/xrdf_utils.py",
+    "sha256": "1cd57c2598b3a2de632c2e6500c28ceb46bd8cd48311b52c64124b8102246af4"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/urdf_kinematics_parser.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/urdf_kinematics_parser.py",
+    "sha256": "fec56270e3b2bc4a4c44438523e07283e930b44bf4809159d6c0ac10be138f83"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/kinematics_parser.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/kinematics_parser.py",
+    "sha256": "7f196786906c84d384cbe7757bcd942fe76a497144e14bc0ba9b2043dedf91fc"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/cuda_robot_generator.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/cuda_robot_generator.py",
+    "sha256": "e60b05e557c351fbe6c91b3d70c2945514a733a40377116330e4695951346f16"
+  },
+  "third_party/curobo/src/curobo/cuda_robot_model/usd_kinematics_parser.py": {
+    "source": "curobo/src/curobo/cuda_robot_model/usd_kinematics_parser.py",
+    "sha256": "d515ee59c456c1c98f9577ce45bd2c3a39554c2f327cb9c935c0fc892c789cc0"
+  },
+  "third_party/curobo/src/curobo/rollout/dynamics_model/tensor_step.py": {
+    "source": "curobo/src/curobo/rollout/dynamics_model/tensor_step.py",
+    "sha256": "cdf9620527789413a183e168d5e49c6895d68bfb7a823ef8f098b998e72544b1"
+  },
+  "third_party/curobo/src/curobo/rollout/dynamics_model/integration_utils.py": {
+    "source": "curobo/src/curobo/rollout/dynamics_model/integration_utils.py",
+    "sha256": "714bc62229d56dca86f4431c58485694002538b411894cc27be6fdefec325baa"
+  },
+  "third_party/curobo/src/curobo/curobolib/tensor_step.py": {
+    "source": "curobo/src/curobo/curobolib/tensor_step.py",
+    "sha256": "ef10ab50e85ab799145765047e3fbc072497f9b8ffdd135412a908da462e3d37"
+  },
+  "third_party/curobo/src/curobo/rollout/dynamics_model/__init__.py": {
+    "source": "curobo/src/curobo/rollout/dynamics_model/__init__.py",
+    "sha256": "b9c5b3bddaab7de6c5aaee2289205552ce75466f30ea81a098afb7473200eef6"
+  },
+  "third_party/curobo/src/curobo/rollout/__init__.py": {
+    "source": "curobo/src/curobo/rollout/__init__.py",
+    "sha256": "8d0983cc8ab04cc73560542678711fcbfc4950c9668b3e3f0a3107428a785af6"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/cost_base.py": {
+    "source": "curobo/src/curobo/rollout/cost/cost_base.py",
+    "sha256": "df09a2dad22625eba173011b2ee77eb28a15d4e4778592c1e5c2d10288ccc432"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/__init__.py": {
+    "source": "curobo/src/curobo/rollout/cost/__init__.py",
+    "sha256": "ca5ff1b4aa0444124040f817f0f487c31461d11612072ff15d4f6f8d075f66ed"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/custom/arm_base/__init__.py": {
+    "source": "curobo/src/curobo/rollout/cost/custom/arm_base/__init__.py",
+    "sha256": "fa55445316580552101816a5bcf4768ea4a475aedeef6a00a18d49d5b7dd19ca"
+  },
+  "third_party/curobo/src/curobo/wrap/reacher/mpc.py": {
+    "source": "curobo/src/curobo/wrap/reacher/mpc.py",
+    "sha256": "c9292589977284c197c2043e0f906550d28287e4e43962a658eb089b8e3297d9"
+  },
+  "third_party/curobo/src/curobo/wrap/wrap_mpc.py": {
+    "source": "curobo/src/curobo/wrap/wrap_mpc.py",
+    "sha256": "2fbec157567f7c4a43be08f022b02d7371b4fc2dc1ef2b0027bb16db41c4027e"
+  },
+  "third_party/curobo/src/curobo/wrap/wrap_base.py": {
+    "source": "curobo/src/curobo/wrap/wrap_base.py",
+    "sha256": "26a452b49ed09d613e410e36619256e65ebf98d8e724097263b7a9f00db48919"
+  },
+  "third_party/curobo/src/curobo/rollout/rollout_base.py": {
+    "source": "curobo/src/curobo/rollout/rollout_base.py",
+    "sha256": "5039f02048aaa2d2dfd701f914d9c104ecfe426a91fc153fd76f689cbaa4afd0"
+  },
+  "third_party/curobo/src/curobo/util/sample_lib.py": {
+    "source": "curobo/src/curobo/util/sample_lib.py",
+    "sha256": "6134d8b2f18f54ba62706a0538bd77163a6bde9b1b00c99d99ea1df6926cc7fd"
+  },
+  "third_party/curobo/src/curobo/opt/particle/particle_opt_utils.py": {
+    "source": "curobo/src/curobo/opt/particle/particle_opt_utils.py",
+    "sha256": "dd9fb63ec4a3d7319fb5d0c3b4e9c2d4f9d815f9d7fb00c56d2742c3f367e68b"
+  },
+  "third_party/curobo/src/curobo/opt/particle/__init__.py": {
+    "source": "curobo/src/curobo/opt/particle/__init__.py",
+    "sha256": "ad75df985efb6cf6ea38822fcc0d5c0972039691d42ef4383807911363a987d7"
+  },
+  "third_party/curobo/src/curobo/opt/__init__.py": {
+    "source": "curobo/src/curobo/opt/__init__.py",
+    "sha256": "ea9bd9932f3a047f89daf1eb890bbd75cecb15db7bf095068b2db5ec08bda6ea"
+  },
+  "third_party/curobo/src/curobo/opt/particle/particle_opt_base.py": {
+    "source": "curobo/src/curobo/opt/particle/particle_opt_base.py",
+    "sha256": "e103849f252fca6f756e072ee3acfc689b917cace2003764e022bc0fe5f40538"
+  },
+  "third_party/curobo/src/curobo/opt/opt_base.py": {
+    "source": "curobo/src/curobo/opt/opt_base.py",
+    "sha256": "69ce8baaec9f1b3e8d791710564579af8e994a995bb4251bd62356e0965976f2"
+  },
+  "third_party/curobo/src/curobo/opt/newton/newton_base.py": {
+    "source": "curobo/src/curobo/opt/newton/newton_base.py",
+    "sha256": "f21093caf01ecac4d83fd1f2b893e436c83f0f8e22f5b98777d65de1d6a2729a"
+  },
+  "third_party/curobo/src/curobo/opt/newton/__init__.py": {
+    "source": "curobo/src/curobo/opt/newton/__init__.py",
+    "sha256": "bd6aad7f9a449e9c1dedf4eaefa8da8299884c2fe01f347cc4d220716968331c"
+  },
+  "third_party/curobo/src/curobo/wrap/__init__.py": {
+    "source": "curobo/src/curobo/wrap/__init__.py",
+    "sha256": "7d0d856e0de2e6f1e56b8834d299f955de3f7f52625060cda660c5f3976e473a"
+  },
+  "third_party/curobo/src/curobo/wrap/reacher/types.py": {
+    "source": "curobo/src/curobo/wrap/reacher/types.py",
+    "sha256": "86a2b5bae23531f0240ede2756815585d3f8ab5613a4e81ad2114134e854ed3f"
+  },
+  "third_party/curobo/src/curobo/wrap/reacher/__init__.py": {
+    "source": "curobo/src/curobo/wrap/reacher/__init__.py",
+    "sha256": "70ba2680f58c56fce9c09fcd1dcb926abbe756e236d3cef2f16d84672687079b"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/pose_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/pose_cost.py",
+    "sha256": "94792de212f65cc8d9dd9b20805ea8cf53d802c400dac131ba8fdb0d35169924"
+  },
+  "third_party/curobo/src/curobo/rollout/arm_reacher.py": {
+    "source": "curobo/src/curobo/rollout/arm_reacher.py",
+    "sha256": "b2d763710f1d81e806513125089b425c49c1993281c0cd12d2397c5fd043283a"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/pose_cost_multi_arm.py": {
+    "source": "curobo/src/curobo/rollout/cost/pose_cost_multi_arm.py",
+    "sha256": "19b0bae78b6146e66be767fdaab2262dbc54d47927545763c5178c2815289946"
+  },
+  "third_party/curobo/src/curobo/rollout/arm_base.py": {
+    "source": "curobo/src/curobo/rollout/arm_base.py",
+    "sha256": "13d61ace0c307c7afcc29ac99af6bb9e04cb27692c742130ec1b18a2a30c72d2"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/stop_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/stop_cost.py",
+    "sha256": "c136f5ac4920347e3bc1b140001bf1b27b5a16de3900e5ffdda3a9c045c21319"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/self_collision_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/self_collision_cost.py",
+    "sha256": "2c88c09d8080a2f30ab6d6a97b0965c05982b6fd078d41311d8a758aac453db4"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/primitive_collision_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/primitive_collision_cost.py",
+    "sha256": "373f1f15731268bf4364adea102d09e746d9efad20c5c94a9408d26096019da7"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/manipulability_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/manipulability_cost.py",
+    "sha256": "3fba3c35a3156fa7b07a325134b0703a3388c67e006f45249c0fc32e48f99e64"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/dist_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/dist_cost.py",
+    "sha256": "c490e67e42f0ed36d79c9e9605d05b212a285062e800d87750b5f8286fc540da"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/bound_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/bound_cost.py",
+    "sha256": "392baca1eec53eb7f8a4f364fbd55fe5ba8070a706fc7988d5b9891633003fc6"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/utils.py": {
+    "source": "curobo/src/curobo/geom/sdf/utils.py",
+    "sha256": "53e9458ac247dd1758dbbba2a55b1d5c29116398a2238ffbd99f8266d69065e0"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/world_voxel.py": {
+    "source": "curobo/src/curobo/geom/sdf/world_voxel.py",
+    "sha256": "df1078b998aa9c65de5cd5c41605edee020d5242e6aa9cace16d1322106893e6"
+  },
+  "third_party/curobo/src/curobo/geom/sdf/world_blox.py": {
+    "source": "curobo/src/curobo/geom/sdf/world_blox.py",
+    "sha256": "e113b52af6633a694bcc00123f01595b9ad95594d1cd28984428ff501104788d"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/zero_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/zero_cost.py",
+    "sha256": "c8a76d1b6c56bd879b4d8fcfc3ed9b64339107f964ec2cfa986e18ef6a1bb11f"
+  },
+  "third_party/curobo/src/curobo/rollout/cost/straight_line_cost.py": {
+    "source": "curobo/src/curobo/rollout/cost/straight_line_cost.py",
+    "sha256": "3175dc057885827bb32e114c1f60798b9fc740269b0383509b5539277dfd9bb7"
+  },
+  "third_party/curobo/src/curobo/opt/particle/parallel_mppi.py": {
+    "source": "curobo/src/curobo/opt/particle/parallel_mppi.py",
+    "sha256": "a4ff0f3d0266e9ecd8c494d65df5a8c374e00136d2f0e5c7e6eca5d483c03783"
+  },
+  "third_party/curobo/src/curobo/opt/particle/parallel_es.py": {
+    "source": "curobo/src/curobo/opt/particle/parallel_es.py",
+    "sha256": "c4a4b686b9ddc66d38842beb97485f005afd5c1edcdf3b4c3cc2ea1f82465997"
+  },
+  "third_party/curobo/src/curobo/opt/newton/lbfgs.py": {
+    "source": "curobo/src/curobo/opt/newton/lbfgs.py",
+    "sha256": "d1afc1b872ade3c1bc01c0ca1c4dcb6f09bb7cc3878c89895293422582d576f2"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/check_cuda.h": {
+    "source": "curobo/src/curobo/curobolib/cpp/check_cuda.h",
+    "sha256": "46848842a45fdc535c9a6784912a3bbe2ac9dcf858c3192f393170022b4f7c39"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/cuda_precisions.h": {
+    "source": "curobo/src/curobo/curobolib/cpp/cuda_precisions.h",
+    "sha256": "7942db90395149138c2f0a13bfe8e60016d3fdf9dfe697b4bfe74b38c379387a"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/geom_cuda.cpp": {
+    "source": "curobo/src/curobo/curobolib/cpp/geom_cuda.cpp",
+    "sha256": "45397971163a4e0909257caa94b66728928703c6508468e1fc6d0c791c6f0f65"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/helper_math.h": {
+    "source": "curobo/src/curobo/curobolib/cpp/helper_math.h",
+    "sha256": "89cf59e6127a154ecfb8a5bbd15d4c21c2723f530c1d9a3b6fff8a603e3288b6"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/kinematics_fused_cuda.cpp": {
+    "source": "curobo/src/curobo/curobolib/cpp/kinematics_fused_cuda.cpp",
+    "sha256": "20b20c1a3f3d0146d6a8522a3ab0a857250650d32bf193f6c9c96f372abbe313"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/kinematics_fused_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/kinematics_fused_kernel.cu",
+    "sha256": "b8da74bdd6523114c84c91115c297a23d53368b836175999dd831b4e6fe880c2"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/lbfgs_step_cuda.cpp": {
+    "source": "curobo/src/curobo/curobolib/cpp/lbfgs_step_cuda.cpp",
+    "sha256": "1b5863f904884cedc053d707a6a326259de754a446f5852c468bfd1ce6667e15"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/lbfgs_step_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/lbfgs_step_kernel.cu",
+    "sha256": "0decd2ad0cafa31d15cd43454bddfc3f9e7c43ea1ee3b298c067743af83e4656"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/line_search_cuda.cpp": {
+    "source": "curobo/src/curobo/curobolib/cpp/line_search_cuda.cpp",
+    "sha256": "3970487f13db2dfb3f9930c3121a0d2cd218344d4e217820345e3591c6000eb5"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/line_search_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/line_search_kernel.cu",
+    "sha256": "17491544dfa93fe3b499d63b3d20a64dcf0be5ae76f297f415ab9d9fb69db870"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/pose_distance_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/pose_distance_kernel.cu",
+    "sha256": "02e5850594caa4d115f2e901edad94131c52711ee240272f4ef853809eae5aca"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/self_collision_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/self_collision_kernel.cu",
+    "sha256": "612be710756be5d4b80cf7bb7211df94feab9108b4114c4dabb6773e04c03328"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/sphere_obb_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/sphere_obb_kernel.cu",
+    "sha256": "88eebb6fa7704cfcaf8fc6567542985e9d39f126246aa480d40b9cc3a0efc1f4"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/tensor_step_cuda.cpp": {
+    "source": "curobo/src/curobo/curobolib/cpp/tensor_step_cuda.cpp",
+    "sha256": "724c7f03a432e47d5d77da57452c7259e84ad222c10a8c97da4424d29c3071f2"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/tensor_step_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/tensor_step_kernel.cu",
+    "sha256": "d6fed7fe7a72dbbc70373a9e99c20d0ed351d42c1c754a4b8829251de90246ab"
+  },
+  "third_party/curobo/src/curobo/curobolib/cpp/update_best_kernel.cu": {
+    "source": "curobo/src/curobo/curobolib/cpp/update_best_kernel.cu",
+    "sha256": "c92337bf96d383ccb2e3fb930bb21243b8836aff23aca4f82759f15d292eaa00"
+  },
+  "third_party/curobo/src/curobo/content/configs/task/base_cfg.yml": {
+    "source": "curobo/src/curobo/content/configs/task/base_cfg.yml",
+    "sha256": "82b7c484a7f08ec0a0696a7177972b8075d8cbfdf35343c636a101f08d0da6a7"
+  },
+  "third_party/curobo/src/curobo/content/configs/task/particle_mpc.yml": {
+    "source": "curobo/src/curobo/content/configs/task/particle_mpc.yml",
+    "sha256": "3ef3ae6aea7c51e3fef79ad45c283e37471e5b9a07ff5acb0652a251ca56536b"
+  },
+  "third_party/curobo/src/curobo/content/configs/task/gradient_mpc.yml": {
+    "source": "curobo/src/curobo/content/configs/task/gradient_mpc.yml",
+    "sha256": "c7773e5e65c2c16e76f829c0e304ee367abfbaedb6dabf12054d4f363ac434a6"
+  },
+  "projects_root/projects/dynamic_obs/dynamic_obs_predictor/dynamic_obs_coll_checker.py": {
+    "source": "projects_root/projects/dynamic_obs/dynamic_obs_predictor/dynamic_obs_coll_checker.py",
+    "sha256": "3ba406b55bbb9c30199b11dcbb962ee285f48b386ff883640d1e57027c45ee59"
+  },
+  "projects_root/projects/dynamic_obs/dynamic_obs_predictor/frame_utils.py": {
+    "source": "projects_root/projects/dynamic_obs/dynamic_obs_predictor/frame_utils.py",
+    "sha256": "1a9895299db20d56b453e1263b612de8eb35a61be1334c46f7ddb6e9d03d7df1"
+  },
+  "projects_root/projects/dynamic_obs/dynamic_obs_predictor/fused_neighbor_distance.py": {
+    "source": "projects_root/projects/dynamic_obs/dynamic_obs_predictor/fused_neighbor_distance.py",
+    "sha256": "d17ad9d6bc153d187b6278698072d62326fb98d090057195dfa7ae71f38109ef"
+  },
+  "projects_root/projects/dynamic_obs/dynamic_obs_predictor/neighbor_pruning.py": {
+    "source": "projects_root/projects/dynamic_obs/dynamic_obs_predictor/neighbor_pruning.py",
+    "sha256": "15c17ab92f5db6951f3fe8ada3b07e477011fbadbf34d735352e77fbad7fce36"
+  },
+  "projects_root/projects/dynamic_obs/dynamic_obs_predictor/runtime_topics.py": {
+    "source": "projects_root/projects/dynamic_obs/dynamic_obs_predictor/runtime_topics.py",
+    "sha256": "966a622501a96dcfaba9bb4d483383980f442609801060724c03f83da198c1e7"
+  },
+  "projects_root/projects/dynamic_obs/dynamic_obs_predictor/utils.py": {
+    "source": "projects_root/projects/dynamic_obs/dynamic_obs_predictor/utils.py",
+    "sha256": "1ba349b0032a037bff221aa589b588610b5033c1073423afae407adb1f036977"
+  },
+  "projects_root/utils/transforms.py": {
+    "source": "projects_root/utils/transforms.py",
+    "sha256": "cd253441cd7fd431e641282a81cc084f120ff825da11f48c438bfdf44a2e5704"
+  },
+  "projects_root/utils/quaternion.py": {
+    "source": "projects_root/utils/quaternion.py",
+    "sha256": "6523dc7269c27d56b1ddb65ec423bb2fb79a7820b4157c5107008acc1eedb3a8"
+  },
+  "projects_root/utils/plot_spheres.py": {
+    "source": "projects_root/utils/plot_spheres.py",
+    "sha256": "cc8648eff96c7c0c67427b6a32728803abdb14f4b0da2e3d4eea1a0d7c2fd353"
+  },
+  "projects_root/utils/plotting_server.py": {
+    "source": "projects_root/utils/plotting_server.py",
+    "sha256": "d239f8a400500fc9b715bf9000abb59079492d28f321f263a028dd2dba86266c"
+  },
+  "projects_root/experiments/utils/summarize_experiment.py": {
+    "source": "projects_root/experiments/utils/summarize_experiment.py",
+    "sha256": "4be47db3b120f966406354abb4a455dcc7645a7e6ee9e5d03d803e8febc7d2b4"
+  },
+  "projects_root/experiments/utils/system_timing.py": {
+    "source": "projects_root/experiments/utils/system_timing.py",
+    "sha256": "dbe3ef88cefed69d99a3b7aa7e8122922d2aa2f34cc2ac96b88be421647e0528"
+  },
+  "projects_root/experiments/utils/timing_results.py": {
+    "source": "projects_root/experiments/utils/timing_results.py",
+    "sha256": "1b1f145a563effd8fdbde5f4b559be1956c54ac0e7e30f215d9fd086c64ef770"
+  },
+  "mr_storm/LICENSE": {
+    "source": "LICENSE",
+    "sha256": "2455c07af2a0da0675e9f6de07f352fb655f28e8ec1cc52c8b9385e3faa32403"
+  },
+  "mr_storm/configs/O.yml": {
+    "source": "projects_root/experiments/benchmarks/cfgs/particle/O.yml",
+    "sha256": "8b425aa6a1daaa43ae34f33c5b951ee0ca87f1b42bae37a208c36382a1c33355"
+  },
+  "projects_root/experiments/tests/test_neighbor_pruning.py": {
+    "source": "projects_root/experiments/tests/test_neighbor_pruning.py",
+    "sha256": "6eb78fc9a7b89010fde5b64a99ace33a2edb1b93d2a13604c94ba60452fa9ccf"
+  }
+}

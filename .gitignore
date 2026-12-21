@@ -1,0 +1,10 @@
+!/third_party/
+!/third_party/curobo/
+!/third_party/curobo/src/curobo/content/assets/robot/
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+*.egg-info/
+/third_party/curobo/build/
+/results/

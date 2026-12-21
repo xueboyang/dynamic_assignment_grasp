@@ -1,0 +1,137 @@
+{
+  "source_assignment": "dynamic_assignment/main.py",
+  "source_assignment_sha256": "afabb0e0d53a3dc3de40400926fd2b66ee36e2216302859e43350eb06ea5d931",
+  "vns_changes": [
+    "config instead of module globals",
+    "several windows per pair",
+    "planning lead",
+    "separate grasp offset"
+  ],
+  "vendor_source": "deliverables/dynamic_grasp_toolkit/src/dynamic_grasp_toolkit",
+  "vendor_files": [
+    {
+      "file": "vendor/dynamic_grasp_toolkit/__init__.py",
+      "sha256": "65c4fc39d8405c39a02bf8c0364e177637f00ad8d1f9435d6bce12e4a534620b",
+      "matches_original": true,
+      "upstream_sha256": "65c4fc39d8405c39a02bf8c0364e177637f00ad8d1f9435d6bce12e4a534620b"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/grasp/__init__.py",
+      "sha256": "0e6ca7b421895752946c1e28838ffa19b5831b87980ef279213965e29c5d4162",
+      "matches_original": true,
+      "upstream_sha256": "0e6ca7b421895752946c1e28838ffa19b5831b87980ef279213965e29c5d4162"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/grasp/geometry.py",
+      "sha256": "45800dc77866ee8b3e6cd751e9b4fdcc259c0c78c6614902e246e6a1ae0a2812",
+      "matches_original": false,
+      "upstream_sha256": "469718e0c08e6ce8a620d38d23ec2cb23856601a2f532548806cd4afb0702982"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/grasp/transforms.py",
+      "sha256": "5b4cc15dce28101b42aa8e402c60fc823a90ae1c593bfcb6495662effdd179e1",
+      "matches_original": true,
+      "upstream_sha256": "5b4cc15dce28101b42aa8e402c60fc823a90ae1c593bfcb6495662effdd179e1"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/__init__.py",
+      "sha256": "732df7204f441be10ac4b3d13d5bc376936d2e6e92a3e4447d3400426e15df2b",
+      "matches_original": true,
+      "upstream_sha256": "732df7204f441be10ac4b3d13d5bc376936d2e6e92a3e4447d3400426e15df2b"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/_core/__init__.py",
+      "sha256": "4e5ed7f81833f9d73b131934e297d7df7609b09d4b5cae3c754121fb23f171d7",
+      "matches_original": true,
+      "upstream_sha256": "4e5ed7f81833f9d73b131934e297d7df7609b09d4b5cae3c754121fb23f171d7"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/_core/adaptive_acceleration.py",
+      "sha256": "a7daf4945660a759c756f157631002825d91a9598589b56db0592cbdf02a8814",
+      "matches_original": true,
+      "upstream_sha256": "a7daf4945660a759c756f157631002825d91a9598589b56db0592cbdf02a8814"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/_core/ar_derivative_prediction.py",
+      "sha256": "b66f545cf6aa707088792427ad680fc9c9b00db91969838d015a7ae8cccd334b",
+      "matches_original": false,
+      "upstream_sha256": "13dab963253134ec91afb60ef79a5a6e6a9dbd58142f7c47933c26a98e157889"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/_core/ca_window.py",
+      "sha256": "01c06626fbea68eca5edb9eac77bc9d7feaaa583d168ee011ff1138033bae507",
+      "matches_original": true,
+      "upstream_sha256": "01c06626fbea68eca5edb9eac77bc9d7feaaa583d168ee011ff1138033bae507"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/_core/online_ar_prediction.py",
+      "sha256": "f1f959a3b169d020c1f9023d83a4595989c947975c0caf9a579ca04593cbbc45",
+      "matches_original": false,
+      "upstream_sha256": "a6d0802b9b794d95b6d94419dbe4c2e4b7198ba59d195a197dc1761c07a06fe8"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/_core/pose_filter_models.py",
+      "sha256": "f94f0b97a0a4a3a030be58f04536391303d34597fc1bec29617dc75792e9c6ee",
+      "matches_original": true,
+      "upstream_sha256": "f94f0b97a0a4a3a030be58f04536391303d34597fc1bec29617dc75792e9c6ee"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/adaptive_ekf.py",
+      "sha256": "c9a42dbe2c40fa8be1537254af086d3b62d23f5606c4c10f5e1a9998319d0f18",
+      "matches_original": true,
+      "upstream_sha256": "c9a42dbe2c40fa8be1537254af086d3b62d23f5606c4c10f5e1a9998319d0f18"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/ar_rls_average.py",
+      "sha256": "b55c3919c1f3beb5d6d4ebf44683887fdbc11c3ca5b325e4ed0b5b7a1164b8fc",
+      "matches_original": true,
+      "upstream_sha256": "b55c3919c1f3beb5d6d4ebf44683887fdbc11c3ca5b325e4ed0b5b7a1164b8fc"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/ar_rls_linear.py",
+      "sha256": "557cbea6c00da98414598f1e6ce0e37150c44576e316af5aa4808f9ba8acae53",
+      "matches_original": true,
+      "upstream_sha256": "557cbea6c00da98414598f1e6ce0e37150c44576e316af5aa4808f9ba8acae53"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/ca_window.py",
+      "sha256": "5f958c51a1cd3d83f0277a60554d46ca320288061b750bbacae7665c30e88c48",
+      "matches_original": true,
+      "upstream_sha256": "5f958c51a1cd3d83f0277a60554d46ca320288061b750bbacae7665c30e88c48"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/configs.py",
+      "sha256": "33da15d06946da353c9c42d0a4da3b0e61eb3c0d8121a870e86aedd9847db8e4",
+      "matches_original": true,
+      "upstream_sha256": "33da15d06946da353c9c42d0a4da3b0e61eb3c0d8121a870e86aedd9847db8e4"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/factory.py",
+      "sha256": "3a45f44b20a72e4f1efa6b7d20cc56462315b234641b3b6a69c6e2c2b22848ea",
+      "matches_original": true,
+      "upstream_sha256": "3a45f44b20a72e4f1efa6b7d20cc56462315b234641b3b6a69c6e2c2b22848ea"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/interface.py",
+      "sha256": "05c339fbba1edb80e1320ea03f2030221a048b938a418d2e9f42e00dc8b76992",
+      "matches_original": false,
+      "upstream_sha256": "cddb886a53cb4e235b88451ea763d225766157f41c20297780d0f44d4b58ecee"
+    },
+    {
+      "file": "vendor/dynamic_grasp_toolkit/prediction/types.py",
+      "sha256": "15f373961c32791f24a4286bc48d2875a3fa37175fc99387d7b4c5740fc4d877",
+      "matches_original": true,
+      "upstream_sha256": "15f373961c32791f24a4286bc48d2875a3fa37175fc99387d7b4c5740fc4d877"
+    }
+  ],
+  "original_files_modified": false,
+  "local_prediction_changes": [
+    "Complete batched object-pose arrays in both AR kernels and PoseForecast interface",
+    "PredictionBank eagerly materializes immutable ObjectPoseSequence before downstream consumers",
+    "Reachability reads saved XYZ; grasp generation reads saved XYZ+wxyz for geometric TCP mapping"
+  ],
+  "local_grasp_changes": [
+    "Batched 24-symmetry mapping with unchanged downward/reference/tie rules",
+    "Saved object-pose array reads and direct TCP matrix reuse across all task candidates"
+  ]
+}

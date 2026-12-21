@@ -1,0 +1,3 @@
+REMOVED: This file (curobo/LICENSE_RESEARCH) was added in error and has been removed from the curobo third-party subtree.
+
+The repository maintainers reverted the accidental edits to the curobo directory and removed any licensing files added there by mistake. If you need a Research Use License for your own code, please add a top-level LICENSE or LICENSE_RESEARCH file at the repository root instead.
