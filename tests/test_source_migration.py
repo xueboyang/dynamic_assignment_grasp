@@ -37,6 +37,12 @@ class SourceMigrationTests(unittest.TestCase):
         robot = yourdfpy.URDF.load(str(path), load_meshes=False)
         self.assertEqual(robot.actuated_joint_names, kin['cspace']['joint_names'])
         self.assertEqual(sum(map(len, kin['collision_spheres'].values())), 32)
+        robot.update_cfg(kin['cspace']['retract_config'])
+        for link, spheres in kin['collision_spheres'].items():
+            transform = robot.get_transform(link)
+            for sphere in spheres:
+                center = transform[:3, :3] @ sphere['center'] + transform[:3, 3]
+                self.assertGreater(center[2] - sphere['radius'], 0., link)
         for arm in data['robots'].values():
             model = SerialArm(arm['axes'], arm['points'], arm['home'], arm['q_ref'], Limits(**arm['joint_limits']))
             for q in np.random.default_rng(42).uniform(-2., 2., (50, 6)):
@@ -93,7 +99,7 @@ class SourceMigrationTests(unittest.TestCase):
                     planner.control(frame, tasks, StepResult(frame.time))
                 self.assertEqual(len(planner.records), 4)
                 for row in planner.records:
-                    self.assertEqual(row['status'], 'COMMAND')
+                    self.assertEqual(row['status'], 'COMMAND', row.get('constraint_failures'))
                     self.assertEqual(np.shape(row['best_acceleration']), (options['horizon'], 6))
                 for name in tasks:
                     reports = planner.stats['agent_'+name]['rollout_timing']

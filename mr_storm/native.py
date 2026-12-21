@@ -4,6 +4,7 @@ from pathlib import Path
 from time import perf_counter, perf_counter_ns
 from types import SimpleNamespace
 
+import json
 import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
@@ -56,6 +57,7 @@ class NativeFleet:
         self.profiling = options['profiling']
         self.planners = {}
         self.previous = {}
+        self.reported_failures = {}
         count = len(models)
         init_runtime_topics(robots_per_env=count)
         topics = get_topics().get_default_env()
@@ -64,6 +66,11 @@ class NativeFleet:
         kin = robot['kinematics']
         self.joints = kin['cspace']['joint_names']
         self.spheres = sum(map(len, kin['collision_spheres'].values()))
+        print(json.dumps(dict(event='MRSTORM_NATIVE_CONFIG', native_file=__file__,
+                              planner_file=str(Path(__file__).with_name('mpc_planner.py')),
+                              robot_config=robot_file,
+                              shoulder_spheres=kin['collision_spheres']['shoulder_link'],
+                              constraint_diagnostics=True)), flush=True)
         particle = load_yaml(str(CONFIG/'O.yml'))
         particle['model']['horizon'] = options['horizon']
         particle['model']['dt_traj_params']['max_dt'] = max(dt, particle['model']['dt_traj_params']['max_dt'])
@@ -184,11 +191,29 @@ class NativeFleet:
             values = [x.detach().cpu().numpy().reshape(-1).copy()
                       for x in (js.position, js.velocity, js.acceleration)]
             if not planner.last_feasible or not np.isfinite(values).all():
+                failures = list(planner.last_constraint_failures)
+                if not np.isfinite(values).all():
+                    failures.append('nonfinite_command')
+                # Report once per robot and failure combination, even when profiling is off.
+                if self.reported_failures.get(name) != failures:
+                    q, dq = states[name]
+                    floor_gaps = measured[i][:, 2] - measured[i][:, 3]
+                    diagnostic = dict(event='MRSTORM_INFEASIBLE', robot_id=name,
+                                      time_s=frame.time, constraint_failures=failures,
+                                      current_q_rad=q.tolist(), current_dq_rad_s=dq.tolist(),
+                                      min_floor_clearance_m=float(floor_gaps.min().item())
+                                      if torch.isfinite(floor_gaps).all().item() else None,
+                                      proposed_q_rad=values[0].tolist() if np.isfinite(values[0]).all() else None,
+                                      proposed_dq_rad_s=values[1].tolist() if np.isfinite(values[1]).all() else None,
+                                      target_world=target['goal'].tolist())
+                    print(json.dumps(diagnostic, allow_nan=False), flush=True)
+                    self.reported_failures[name] = failures
                 planner.solver.reset()
                 planner.cmd_state_full = None
-                outputs[name] = None
+                outputs[name] = dict(constraint_failures=failures)
                 continue
             length = planner.get_planned_ee_path_length()
+            self.reported_failures.pop(name, None)
             if length is not None:
                 agent['planned_ee_path_length_m'].append((meta, length))
             optimizer = planner.solver.solver.optimizers[0]

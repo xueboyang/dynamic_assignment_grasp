@@ -23,11 +23,13 @@ robot_cfg:
     - tool0
     collision_spheres:
       shoulder_link:
+      # Enclose the bundled UR5 shoulder meshes without intersecting its support.
+      # Mesh maximum radius about this center is 0.109018 m.
       - center:
         - 0.0
         - 0.0
-        - 0.0
-        radius: 0.1
+        - 0.025
+        radius: 0.111
       upper_arm_link:
       - center:
         - -0.416

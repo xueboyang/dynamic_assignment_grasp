@@ -191,6 +191,21 @@ class MpcPlanner(CuPlanner):
         if self.last_rollout_profile is not None:
             self.last_rollout_profile['goal_update_host_ms'] = goal_update_host_ms
         self.last_feasible = bool(mpc_result.metrics.feasible.all().item())
+        self.last_constraint_failures = []
+        if not self.last_feasible:
+            safety = self.solver.solver.safety_rollout
+            state = mpc_result.metrics.state
+            if state is not None:
+                checks = (
+                    ('joint_bounds', safety.bound_constraint, state.state_seq),
+                    ('environment_collision', safety.primitive_collision_constraint, state.robot_spheres),
+                    ('self_collision', safety.robot_self_collision_constraint, state.robot_spheres),
+                )
+                for name, constraint, value in checks:
+                    if constraint.enabled and bool((constraint.forward(value) != 0).any().item()):
+                        self.last_constraint_failures.append(name)
+            if not self.last_constraint_failures:
+                self.last_constraint_failures.append('unclassified_constraint')
         action = mpc_result.js_action
         self.cmd_state_full = action
         return mpc_result.js_action

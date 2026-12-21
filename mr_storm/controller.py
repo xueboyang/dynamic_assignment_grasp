@@ -2,7 +2,7 @@
 import csv
 import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -168,10 +168,12 @@ class GraspPlanner:
                        target_world=command['goal'].tolist(), tcp_world_m=self.poses[name][:3, 3].tolist(),
                        position_error_m=command['position_error_m'], rotation_error_rad=command['rotation_error_rad'])
             action = outputs[name]
-            if action is None:
+            if 'constraint_failures' in action:
                 self._hold(name)
-                row.update(status='HOLD_INFEASIBLE', gripper_width_m=.09)
-                result.events.append(dict(event='MPC_HOLD', task_id=command['task_id'], time=frame.time))
+                row.update(status='HOLD_INFEASIBLE', gripper_width_m=.09,
+                           constraint_failures=action['constraint_failures'])
+                result.events.append(dict(event='MPC_HOLD', task_id=command['task_id'], time=frame.time,
+                                          constraint_failures=action['constraint_failures']))
             else:
                 q, dq = action['q'], action['dq']
                 if self.scene is None:
@@ -210,4 +212,6 @@ class GraspPlanner:
         return dict(config=self.options, backend='curobo.ParallelMPPI', control_steps=len(self.records),
                     commands=sum(row['status']=='COMMAND' for row in self.records),
                     holds=sum(row['status']=='HOLD_INFEASIBLE' for row in self.records),
+                    constraint_failures=dict(Counter(reason for row in self.records
+                                                     for reason in row.get('constraint_failures', []))),
                     physical_execution=self.scene is not None and any(row['status']=='COMMAND' for row in self.records))
