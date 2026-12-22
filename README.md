@@ -80,9 +80,9 @@ python main.py --case-dir results/live_source/robots_2 --config config.mrstorm.j
 - `mr_storm/configs/O.yml` 为原始代价及采样配置。`config.mrstorm.json` 中的 iterations、particles、horizon 分别覆盖迭代数（含冷启动）、候选数及预测步数，默认 5、80、20。详细计时使用 eager 模式。
 - `mr_storm.neighbor_pruning.mode` 可选 full、batched_full、distance、gnn。切换时固定机器人数量、seed 和采样预算。GNN 沿用原项目的参数初始化。
 - `mr_storm/configs/ur5.yml` 配套本场景的六轴 UR5 和 90 mm TCP 偏置。碰撞球采用原 UR5e 臂体近似加固定张开夹爪，共 32 个。模型未动态附着被抓方块。在线初始化会核对 cuRobo 与场景标定 FK。
-- `joint_trajectories.jsonl` 逐帧记录任务版本、目标、反馈 TCP、首步关节指令和 BEST 加速度预测序列。`planning_requests.jsonl` 和 `schedule.csv` 保存修订、取消和调度结果。
+- `joint_trajectories.jsonl` 逐帧记录任务版本、目标、反馈 TCP、首步关节指令和 BEST 加速度预测序列，并额外记录夹爪指令宽度、实测宽度、物块高度及抬升证据。`planning_requests.jsonl` 和 `schedule.csv` 保存修订、取消和调度结果。
 - `experiment_summary.csv` 和 `rollout_timings.csv` 复用原计时及质量汇总。per_rollout 是一轮批量 MPPI，per_step 是单臂 MPC，每帧系统规划跨度只覆盖有任务的臂。全体机械臂关节反馈使用同一帧的球面接触计算碰撞帧数。离线末端长度和平滑性来自指令回放，在线来自关节反馈。完整流水线另见 `timings.csv` 的 trajectory_ms。
-- `logical_grasp_count` 统计抓取时刻几何可达且 TCP 达到容差的任务。默认位置容差 25 mm、角度容差 0.2 rad。闭爪后的保持和实际夹持成功需要独立接触检测，actual_physical_grasp_count 保持为空。
+- `logical_grasp_count` 统计抓取时刻几何可达且 TCP 达到容差的任务。默认位置容差 25 mm、角度容差 0.2 rad。闭爪后的保持和实际夹持成功需要独立接触检测，actual_physical_grasp_count 保持为空；`mr_storm.physical_lift_candidates` 则根据实测夹爪宽度和物块随抬升产生的高度变化给出可复核的物理夹持候选数量。
 
 ## 常规测试
 

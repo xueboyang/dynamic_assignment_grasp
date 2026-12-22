@@ -1,25 +1,29 @@
-"""Save Replicator RGB frames first, then encode the recording separately."""
+"""Stream Replicator RGB frames directly into a single MP4 encoder."""
 from pathlib import Path
 from shutil import which
 import subprocess
 
 
+WIDTH, HEIGHT = 1280, 720
+
+
 class SimulationVideo:
     def __init__(self, layout, output, fps):
         import omni.replicator.core as rep
-        from PIL import Image
         from pxr import Gf, Sdf, UsdGeom
         from isaacsim.core.utils.stage import get_current_stage
 
         self.rep = rep
-        self.image = Image
         self.fps = fps
         self.output = Path(output)
+        self.partial = self.output.with_name(self.output.stem + '.partial' + self.output.suffix)
         self.captures = 0
-        self.frame_dir = self.output.parent / "frames"
         self.product = None
         self.product_path = None
         self.rgb = None
+        self.process = None
+        self.encoder = self._find_encoder()
+        self.encode_result = None
         self.close_errors = []
         # Frame the entire conveyor row with a fixed perspective.
         width = max(pose[0, 3] for pose in layout.robots.values())
@@ -34,7 +38,7 @@ class SimulationVideo:
         camera.GetFocalLengthAttr().Set(24.)
         try:
             rep.orchestrator.set_capture_on_play(False)
-            self.product = rep.create.render_product(str(camera_path), (1280, 720))
+            self.product = rep.create.render_product(str(camera_path), (WIDTH, HEIGHT))
             # Newer Replicator releases return a HydraTexture handle, while the
             # synthetic-data layer behind some Isaac Sim installs expects the
             # render-product path string when an annotator is detached.
@@ -42,12 +46,41 @@ class SimulationVideo:
                                  else getattr(self.product, 'path', None))
             self.rgb = rep.AnnotatorRegistry.get_annotator('rgb')
             self.rgb.attach([self.product_path or self.product])
-            self.frame_dir.mkdir()
         except Exception:
             self.close()
             raise
 
+    @staticmethod
+    def _find_encoder():
+        encoder = which('ffmpeg')
+        if encoder is not None:
+            return encoder
+        try:
+            from imageio_ffmpeg import get_ffmpeg_exe
+            return get_ffmpeg_exe()
+        except (ImportError, RuntimeError):
+            return None
+
+    def _start_encoder(self):
+        if self.encoder is None:
+            raise RuntimeError('MP4 encoding requires FFmpeg or imageio-ffmpeg')
+        if self.process is not None:
+            return
+        command = [self.encoder, '-nostdin', '-y', '-loglevel', 'error',
+                   '-f', 'rawvideo', '-vcodec', 'rawvideo', '-pix_fmt', 'rgb24',
+                   '-s', f'{WIDTH}x{HEIGHT}', '-r', str(self.fps), '-i', '-',
+                   '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+                   '-movflags', '+faststart', str(self.partial)]
+        try:
+            self.process = subprocess.Popen(command, stdin=subprocess.PIPE,
+                                            stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.PIPE)
+        except OSError as exc:
+            raise RuntimeError(f'Could not start MP4 encoder: {exc}') from exc
+
     def capture(self, world):
+        if self.encoder is None:
+            raise RuntimeError('MP4 encoding requires FFmpeg or imageio-ffmpeg')
         before = float(world.current_time)
         for _ in range(8 if self.captures == 0 else 1):
             # step() is synchronous on the Replicator API used with Isaac Sim
@@ -62,10 +95,18 @@ class SimulationVideo:
                 break
         else:
             raise RuntimeError('Replicator returned no RGB frame')
-        self.image.fromarray(frame[..., :3]).save(self.frame_dir / f'rgb_{self.captures:06d}.png')
+        if frame.shape[0] != HEIGHT or frame.shape[1] != WIDTH or frame.shape[2] < 3:
+            raise RuntimeError(f'Unexpected RGB frame shape: {frame.shape}')
+        self._start_encoder()
+        try:
+            self.process.stdin.write(frame[..., :3].tobytes(order='C'))
+            self.process.stdin.flush()
+        except (BrokenPipeError, OSError) as exc:
+            self._finish_encoder()
+            raise RuntimeError(f'MP4 encoder stopped while writing frame: {exc}') from exc
         self.captures += 1
 
-    def close(self):
+    def _close_renderer(self):
         annotator, self.rgb = self.rgb, None
         product, product_path = self.product, self.product_path
         self.product = None
@@ -89,46 +130,42 @@ class SimulationVideo:
                 except Exception as exc:
                     self.close_errors.append(f'render product destroy: {exc}')
 
+    def _finish_encoder(self):
+        if self.encode_result is not None:
+            return dict(self.encode_result)
+        result = dict(file=None, fps=self.fps, frames=self.captures,
+                      requested_frames=self.captures)
+        process, self.process = self.process, None
+        if process is not None:
+            try:
+                if process.stdin is not None:
+                    process.stdin.close()
+            except (BrokenPipeError, OSError):
+                pass
+            stderr = process.stderr.read() if process.stderr is not None else b''
+            code = process.wait()
+            message = stderr.decode('utf-8', errors='replace').strip() if isinstance(stderr, bytes) else str(stderr)
+            if code == 0 and self.partial.is_file() and self.partial.stat().st_size > 0:
+                self.partial.replace(self.output)
+                result['file'] = self.output.name
+            else:
+                result['error'] = message or f'FFmpeg exited with status {code}'
+                self.partial.unlink(missing_ok=True)
+        elif self.captures == 0:
+            result['error'] = ('MP4 encoding requires FFmpeg or imageio-ffmpeg'
+                               if self.encoder is None else 'No RGB frames were captured')
+        self.encode_result = dict(result)
+        return dict(result)
+
+    def close(self):
+        self._close_renderer()
+        self._finish_encoder()
+
     def finish(self):
-        self.close()
-        frames = sorted(self.frame_dir.rglob('rgb_*.png'))
-        result = dict(file=None, frames_dir=self.frame_dir.name, fps=self.fps,
-                      frames=len(frames), requested_frames=self.captures)
+        self._close_renderer()
+        result = self._finish_encoder()
         if self.close_errors:
             result['cleanup_errors'] = list(self.close_errors)
-        if not frames or len(frames) != self.captures:
-            result['error'] = 'Saved RGB frame count does not match the capture count'
-            return result
-
-        encoder = which('ffmpeg')
-        if encoder is None:
-            try:
-                from imageio_ffmpeg import get_ffmpeg_exe
-                encoder = get_ffmpeg_exe()
-            except (ImportError, RuntimeError):
-                result['error'] = 'MP4 encoding requires FFmpeg or imageio-ffmpeg'
-                return result
-
-        # PNGs stay available for independent encoding and inspection.
-        partial = self.output.with_name('simulation.partial.mp4')
-        try:
-            with partial.with_suffix('.frames.txt').open('w', encoding='utf-8') as listing:
-                for frame in frames:
-                    filename = frame.relative_to(partial.parent).as_posix()
-                    listing.write(f"file '{filename}'\n")
-                listing_path = listing.name
-            command = [encoder, '-nostdin', '-y', '-loglevel', 'error',
-                       '-r', str(self.fps), '-f', 'concat', '-safe', '0', '-i', listing_path,
-                       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
-                       str(partial)]
-            subprocess.run(command, check=True, capture_output=True, text=True)
-            partial.replace(self.output)
-            result['file'] = self.output.name
-        except (OSError, subprocess.CalledProcessError) as exc:
-            result['error'] = getattr(exc, 'stderr', None) or str(exc)
-        finally:
-            partial.with_suffix('.frames.txt').unlink(missing_ok=True)
-            partial.unlink(missing_ok=True)
         return result
 
 

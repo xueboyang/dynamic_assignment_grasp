@@ -55,6 +55,10 @@ class GraspPlanner:
         self.observation_dt = 1/hz
         self.command_keys = {}
         self.applied_widths = {}
+        self.observed_objects = {}
+        self.lift_goals = {}
+        self.grasp_baseline_z = {}
+        self.physical_lift_candidates = set()
         self.scene = scene
         self.requests = {}
         self.failed_pairs = {}
@@ -81,6 +85,7 @@ class GraspPlanner:
 
     def cancel(self, task_id):
         self.requests.pop(task_id, None)
+        self.lift_goals.pop(task_id, None)
 
     def update(self, assignments, revision, now):
         rejected = []
@@ -120,6 +125,7 @@ class GraspPlanner:
         if self.scene is not None:
             self.states = {name: arm.state() for name, arm in self.scene.arms.items()}
         self.poses = {}
+        self.observed_objects = {name: item.pose for name, item in frame.objects.items()}
         for name, model in self.models.items():
             q, dq = self.states[name]
             if q.shape != (6,) or dq.shape != (6,) or not np.isfinite([q, dq]).all():
@@ -129,17 +135,30 @@ class GraspPlanner:
             meta = dict(tphysics=frame.time, w_step=frame.frame)
             self.stats['agent_'+name]['link_target_poses'].append((meta, ({'tool0': (tcp[:3, 3],)},)))
 
-    def at_grasp(self, task, observation):
-        target = self.requests[task.task_id]['selected_target']
-        pose = np.array(target['tcp_transform'], dtype=float)
-        pose[:3, 3] += observation.pose.position - np.array(target['object_position_m'])
+    def _tracked_goal(self, item, observed):
+        """Warp the planned TCP pose by the observed object displacement."""
+        goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
+        if observed is None:
+            return goal
+        target = item['selected_target']
+        goal[:3, 3] += observed.position - np.array(target['object_position_m'])
         predicted = Rotation.from_quat(np.asarray(target['object_quaternion_wxyz'])[[1, 2, 3, 0]])
-        pose[:3, :3] = (observation.pose.rotation * predicted.inv()).as_matrix() @ pose[:3, :3]
-        position, rotation = errors(self.poses[task.robot_id], pose)
-        return position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']
+        goal[:3, :3] = (observed.rotation * predicted.inv()).as_matrix() @ goal[:3, :3]
+        return goal
+
+    def at_grasp(self, task, observation):
+        goal = self._tracked_goal(self.requests[task.task_id], observation.pose)
+        position, rotation = errors(self.poses[task.robot_id], goal)
+        if position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']:
+            return True
+        # Permit the arm to finish correcting while the fingers close. Only a
+        # miss at the end of the closing interval aborts the physical attempt.
+        deadline = task.grasp_time + self.options['close_duration']
+        return None if observation.pose.time < deadline-1e-6 else False
 
     def _target(self, task, now):
         item = self.requests[task.task_id]
+        observed = self.observed_objects.get(task.object_id)
         goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
         remaining = task.grasp_time-now
         if remaining > 1e-6:
@@ -147,21 +166,50 @@ class GraspPlanner:
             goal[2, 3] += self.options['approach_height'] * min(1., remaining/self.options['descent_duration'])
         elif -remaining < self.options['close_duration']-1e-6:
             phase = 'close'
+            # The conveyor keeps moving while the fingers close. Track the
+            # observed block instead of clamping around a stale intercept pose.
+            goal = self._tracked_goal(item, observed)
         else:
             phase = 'lift'
-            goal[2, 3] += self.options['lift_height']
+            goal = self.lift_goals.get(task.task_id)
+            if goal is None:
+                goal = self._tracked_goal(item, observed)
+                goal[2, 3] += self.options['lift_height']
+                self.lift_goals[task.task_id] = goal.copy()
         position, rotation = errors(self.poses[task.robot_id], goal)
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
                     task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
                     width_m=.045 if phase in ('close', 'lift') else .09)
 
-    def _hold(self, name):
+    def _hold(self, name, width=.09):
         q = self.states[name][0]
         self.states[name] = (q, np.zeros(6))
-        self.applied_widths[name] = .09
+        self.applied_widths[name] = width
         if self.scene is not None:
             self.scene.arms[name].command(*self.states[name])
-            self.scene.arms[name].set_width(.09)
+            self.scene.arms[name].set_width(width)
+
+    def _actual_width(self, name):
+        if self.scene is not None:
+            return float(self.scene.arms[name].width())
+        return float(self.applied_widths.get(name, .09))
+
+    def _record_grasp_evidence(self, row):
+        task_id, z = row['task_id'], row.get('object_z_m')
+        if task_id not in self.grasp_baseline_z and row['phase'] in ('close', 'lift') and z is not None:
+            self.grasp_baseline_z[task_id] = z
+        if row['phase'] != 'lift' or z is None or task_id not in self.grasp_baseline_z:
+            return
+        rise = z-self.grasp_baseline_z[task_id]
+        width = row.get('gripper_width_actual_m')
+        # A 50 mm block between a 45 mm position target normally stops the
+        # fingers near 50 mm. Reaching the 45 mm target means they closed in air.
+        jaw_captured = width is not None and .046 <= width <= .056
+        required_rise = min(.03, .4*self.options['lift_height'])
+        row['object_lift_m'] = float(rise)
+        row['grasp_jaw_captured'] = bool(jaw_captured)
+        if jaw_captured and rise >= required_rise-1e-6:
+            self.physical_lift_candidates.add(task_id)
 
     def control(self, frame, active, result):
         commands = {}
@@ -183,7 +231,7 @@ class GraspPlanner:
             changed = (self.options.get('planning_mode', 'sync') == 'async'
                        and previous is not None and current is not None and previous[:2] != current[:2])
             if name not in commands or changed:
-                self._hold(name)
+                self._hold(name, .09)
                 self.moving.discard(name)
         self.command_keys = keys
         outputs = self.fleet.step(frame, self.states, commands, self.stats)
@@ -192,6 +240,9 @@ class GraspPlanner:
                        revision=command['revision'], object_id=command['object_id'], phase=command['phase'],
                        target_world=command['goal'].tolist(), tcp_world_m=self.poses[name][:3, 3].tolist(),
                        position_error_m=command['position_error_m'], rotation_error_rad=command['rotation_error_rad'])
+            observed = self.observed_objects.get(command['object_id'])
+            if observed is not None:
+                row.update(object_world_m=observed.position.tolist(), object_z_m=float(observed.position[2]))
             action = outputs[name]
             if 'source_frame' in action:
                 row.update(source_frame=action['source_frame'], source_time_s=action['source_time_s'],
@@ -201,9 +252,9 @@ class GraspPlanner:
             if action.get('pending'):
                 row.update(status='PENDING', gripper_width_m=self.applied_widths.get(name, .09))
             elif 'constraint_failures' in action:
-                self._hold(name)
+                self._hold(name, self.applied_widths.get(name, .09))
                 self.moving.discard(name)
-                row.update(status='HOLD_INFEASIBLE', gripper_width_m=.09,
+                row.update(status='HOLD_INFEASIBLE', gripper_width_m=self.applied_widths.get(name, .09),
                            constraint_failures=action['constraint_failures'],
                            mpc_wall_ms=action.get('mpc_wall_ms'))
                 result.events.append(dict(event='MPC_HOLD', task_id=command['task_id'], time=frame.time,
@@ -223,6 +274,8 @@ class GraspPlanner:
                            best_acceleration=action['best_acceleration'],
                            planned_ee_path_length_m=action['planned_ee_path_length_m'],
                            mpc_wall_ms=action['mpc_wall_ms'])
+            row['gripper_width_actual_m'] = self._actual_width(name)
+            self._record_grasp_evidence(row)
             self.records.append(row)
 
     def close(self):
@@ -253,6 +306,7 @@ class GraspPlanner:
                     holds=sum(row['status']=='HOLD_INFEASIBLE' for row in self.records),
                     pending=sum(row['status']=='PENDING' for row in self.records),
                     async_solves=self.fleet.async_counts if self.options['planning_mode']=='async' else None,
+                    physical_lift_candidates=len(self.physical_lift_candidates),
                     constraint_failures=dict(Counter(reason for row in self.records
                                                      for reason in row.get('constraint_failures', []))),
                     physical_execution=self.scene is not None and any(row['status']=='COMMAND' for row in self.records))

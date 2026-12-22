@@ -58,6 +58,44 @@ def attach_joint(stage, path, kind, body0, body1, frame0, frame1=np.eye(4)):
     return joint
 
 
+def add_grid_background(stage, extent=15., spacing=.5, major_every=4):
+    """Add a lightweight, render-only lab grid above the collision floor."""
+    root = UsdGeom.Xform.Define(stage, '/World/GridBackground')
+    count = int(extent/spacing)
+    minor = [i*spacing for i in range(-count, count+1) if i % major_every]
+    major = [i*spacing for i in range(-count, count+1) if not i % major_every]
+
+    def lines(name, coordinates, width, z, color):
+        points, indices, half = [], [], width/2
+        for index, coordinate in enumerate(coordinates):
+            offset = index*8
+            low, high = -extent, extent
+            # One quad along X and one along Y for each grid coordinate.
+            points.extend([Gf.Vec3f(low, coordinate-half, z),
+                           Gf.Vec3f(high, coordinate-half, z),
+                           Gf.Vec3f(high, coordinate+half, z),
+                           Gf.Vec3f(low, coordinate+half, z)])
+            indices.extend([offset, offset+1, offset+2, offset+3])
+            offset += 4
+            points.extend([Gf.Vec3f(coordinate-half, low, z),
+                           Gf.Vec3f(coordinate+half, low, z),
+                           Gf.Vec3f(coordinate+half, high, z),
+                           Gf.Vec3f(coordinate-half, high, z)])
+            indices.extend([offset, offset+1, offset+2, offset+3])
+        mesh = UsdGeom.Mesh.Define(stage, root.GetPath().AppendChild(name))
+        mesh.CreatePointsAttr(points)
+        mesh.CreateFaceVertexCountsAttr([4]*(len(points)//4))
+        mesh.CreateFaceVertexIndicesAttr(indices)
+        mesh.CreateSubdivisionSchemeAttr('none')
+        mesh.CreateDoubleSidedAttr(True)
+        mesh.CreateDisplayColorAttr([Gf.Vec3f(*color)])
+        mesh.CreateExtentAttr([Gf.Vec3f(-extent, -extent, z),
+                               Gf.Vec3f(extent, extent, z)])
+
+    lines('minor', minor, .008, .002, (.18, .23, .28))
+    lines('major', major, .018, .003, (.32, .42, .50))
+
+
 class ArmUnit:
     """One UR5 and gripper; all kinematics and commands stay arm-specific."""
     def __init__(self, world, asset, prim_path, base_pose):
@@ -180,7 +218,9 @@ class Scene:
         ground.CreateSizeAttr(1.)
         ground.AddTranslateOp().Set(Gf.Vec3d(0., 0., -.05))
         ground.AddScaleOp().Set(Gf.Vec3f(30., 30., .1))
+        ground.CreateDisplayColorAttr([Gf.Vec3f(.055, .075, .095)])
         UsdPhysics.CollisionAPI.Apply(ground.GetPrim())
+        add_grid_background(stage)
         if asset is None:
             if not UR5_ASSET.is_file():
                 raise FileNotFoundError(f'Missing bundled UR5 asset: {UR5_ASSET}')

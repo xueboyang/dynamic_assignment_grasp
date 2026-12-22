@@ -9,6 +9,7 @@ lxml
 matplotlib
 packaging
 typing-extensions
+imageio-ffmpeg>=0.4.9
 ninja
 setuptools
 setuptools-scm>=6.2
