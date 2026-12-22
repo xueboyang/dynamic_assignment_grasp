@@ -94,8 +94,11 @@ class NativeFleet:
             particle['cost']['pose_cfg']['weight'][0] = float(options['rotation_weight'])
         if 'wta_trust' in options:
             dynamic['wta_trust'] = float(options['wta_trust'])
+        if 'safety_margin' in options:
+            dynamic['safety_margin'] = float(options['safety_margin'])
         self.effective_cost_options = dict(pose_weight=list(particle['cost']['pose_cfg']['weight']),
                                            wta_trust=dynamic['wta_trust'],
+                                           safety_margin=dynamic['safety_margin'],
                                            prior_rule=dynamic['prior_rule'],
                                            neighbor_pruning=dynamic['neighbor_pruning'])
         print(json.dumps(dict(event='MRSTORM_COST_CONFIG', **self.effective_cost_options)), flush=True)

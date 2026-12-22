@@ -30,6 +30,10 @@ def validate(config, options, hz):
             value = options[key]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
                 raise ValueError(f'{key} must be a finite nonnegative number')
+    if 'safety_margin' in options:
+        margin = options['safety_margin']
+        if not isinstance(margin, (int, float)) or isinstance(margin, bool) or not math.isfinite(margin) or margin <= 0:
+            raise ValueError('safety_margin must be a finite positive number in metres')
     for key in ('iterations', 'particles', 'horizon'):
         if type(options[key]) is not int or options[key] < 1:
             raise ValueError(f'{key} must be a positive integer')
@@ -85,6 +89,7 @@ class GraspPlanner:
         self.fleet = NativeFleet(self.models, workspaces, layout['belts'], options, 1/hz, object_count)
         self.options['rotation_weight'] = self.fleet.effective_cost_options['pose_weight'][0]
         self.options['wta_trust'] = self.fleet.effective_cost_options['wta_trust']
+        self.options['safety_margin'] = self.fleet.effective_cost_options['safety_margin']
         self.moving = set()
 
     def available(self, pair, now):
