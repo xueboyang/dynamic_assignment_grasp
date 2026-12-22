@@ -90,6 +90,15 @@ class NativeFleet:
                                 cold_start_n_iters=options['iterations'])
         dynamic = particle['cost']['custom']['arm_base']['dynamic_obs_cost']
         dynamic['neighbor_pruning'] = options['neighbor_pruning']
+        if 'rotation_weight' in options:
+            particle['cost']['pose_cfg']['weight'][0] = float(options['rotation_weight'])
+        if 'wta_trust' in options:
+            dynamic['wta_trust'] = float(options['wta_trust'])
+        self.effective_cost_options = dict(pose_weight=list(particle['cost']['pose_cfg']['weight']),
+                                           wta_trust=dynamic['wta_trust'],
+                                           prior_rule=dynamic['prior_rule'],
+                                           neighbor_pruning=dynamic['neighbor_pruning'])
+        print(json.dumps(dict(event='MRSTORM_COST_CONFIG', **self.effective_cost_options)), flush=True)
         self.neighbors = [[j for j in range(count) if j != i] for i in range(count)]
         for i, name in enumerate(self.names):
             publish_robot_context(i, topics[i], pose_list(self.bases[name]), (count-1)*self.spheres,
