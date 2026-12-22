@@ -21,6 +21,8 @@ def main():
     source.add_argument('--demo',action='store_true',help='Default when no input is specified')
     parser.add_argument('--output-dir',type=Path,default=Path(__file__).resolve().parent/'results/demo')
     parser.add_argument('--config',type=Path)
+    parser.add_argument('--planning-mode', choices=['sync', 'async'], help='MR-STORM coordination mode; overrides JSON')
+    parser.add_argument('--neighbor-pruning', choices=['full', 'batched_full', 'distance', 'gnn'], help='Override MR-STORM neighbor mode')
     parser.add_argument('--predictor',choices=['ar_rls_average','ar_rls_linear'])
     parser.add_argument('--prediction-horizon',type=float,help='s >0; >=planning_lead+grasp_offset. Default1; initially test0.5~1.')
     parser.add_argument('--reachability-step',type=float,help='Shared pose output and reachability interval in seconds (default 0.1). Use JSON null for the legacy observation grid.')
@@ -40,6 +42,13 @@ def main():
     if args.assume_upright:
         values['assume_upright'] = True
     planner_options = values.pop('mr_storm', None)
+    if args.planning_mode is not None or args.neighbor_pruning is not None:
+        if planner_options is None:
+            parser.error('MR-STORM options require --config config.mrstorm.json')
+        if args.planning_mode is not None:
+            planner_options['planning_mode'] = args.planning_mode
+        if args.neighbor_pruning is not None:
+            planner_options['neighbor_pruning'] = dict(mode=args.neighbor_pruning)
     config = PipelineConfig.from_dict(values)
     output = new_output_directory(args.output_dir)
     if args.data_dir:

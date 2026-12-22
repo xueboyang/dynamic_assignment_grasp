@@ -4,6 +4,7 @@ import json
 import math
 from collections import Counter, defaultdict
 from pathlib import Path
+from time import perf_counter, sleep
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -21,6 +22,8 @@ def errors(actual, goal):
 
 
 def validate(config, options, hz):
+    if options.get('planning_mode', 'sync') not in ('sync', 'async'):
+        raise ValueError('planning_mode must be sync or async')
     NeighborPruning(**options['neighbor_pruning'])
     for key in ('iterations', 'particles', 'horizon'):
         if type(options[key]) is not int or options[key] < 1:
@@ -47,7 +50,11 @@ class GraspPlanner:
             raise ValueError('MR-STORM multi-arm mode requires at least two UR5 arms')
         self.models = {}
         self.states = {}
-        self.options = options
+        self.options = dict(options, planning_mode=options.get('planning_mode', 'sync'))
+        self.last_observation_wall = None
+        self.observation_dt = 1/hz
+        self.command_keys = {}
+        self.applied_widths = {}
         self.scene = scene
         self.requests = {}
         self.failed_pairs = {}
@@ -100,6 +107,15 @@ class GraspPlanner:
             self.requests[task_id] = item
         return rejected
 
+    def pace(self):
+        if self.options['planning_mode'] == 'async':
+            # Do not advance simulated/replay time faster than the controller's
+            # observation clock while asynchronous solvers are running.
+            now = perf_counter()
+            if self.last_observation_wall is not None:
+                sleep(max(0., self.observation_dt - (now - self.last_observation_wall)))
+            self.last_observation_wall = perf_counter()
+
     def observe(self, frame):
         if self.scene is not None:
             self.states = {name: arm.state() for name, arm in self.scene.arms.items()}
@@ -142,6 +158,7 @@ class GraspPlanner:
     def _hold(self, name):
         q = self.states[name][0]
         self.states[name] = (q, np.zeros(6))
+        self.applied_widths[name] = .09
         if self.scene is not None:
             self.scene.arms[name].command(*self.states[name])
             self.scene.arms[name].set_width(.09)
@@ -158,20 +175,37 @@ class GraspPlanner:
                 result.events.append(dict(event=task.failure_reason, task_id=task.task_id, time=frame.time))
                 continue
             commands[task.robot_id] = self._target(task, frame.time)
-        for name in self.moving - commands.keys():
-            self._hold(name)
+        keys = {name: (command['task_id'], command['revision'], command['phase'])
+                for name, command in commands.items()}
+        for name in list(self.moving):
+            previous = self.command_keys.get(name)
+            current = keys.get(name)
+            changed = (self.options.get('planning_mode', 'sync') == 'async'
+                       and previous is not None and current is not None and previous[:2] != current[:2])
+            if name not in commands or changed:
+                self._hold(name)
+                self.moving.discard(name)
+        self.command_keys = keys
         outputs = self.fleet.step(frame, self.states, commands, self.stats)
-        self.moving = set()
         for name, command in commands.items():
             row = dict(time_s=frame.time, robot_id=name, task_id=command['task_id'],
                        revision=command['revision'], object_id=command['object_id'], phase=command['phase'],
                        target_world=command['goal'].tolist(), tcp_world_m=self.poses[name][:3, 3].tolist(),
                        position_error_m=command['position_error_m'], rotation_error_rad=command['rotation_error_rad'])
             action = outputs[name]
-            if 'constraint_failures' in action:
+            if 'source_frame' in action:
+                row.update(source_frame=action['source_frame'], source_time_s=action['source_time_s'],
+                           action_age_s=frame.time-action['source_time_s'])
+            if 'peer_plan_frames' in action:
+                row['peer_plan_frames'] = action['peer_plan_frames']
+            if action.get('pending'):
+                row.update(status='PENDING', gripper_width_m=self.applied_widths.get(name, .09))
+            elif 'constraint_failures' in action:
                 self._hold(name)
+                self.moving.discard(name)
                 row.update(status='HOLD_INFEASIBLE', gripper_width_m=.09,
-                           constraint_failures=action['constraint_failures'])
+                           constraint_failures=action['constraint_failures'],
+                           mpc_wall_ms=action.get('mpc_wall_ms'))
                 result.events.append(dict(event='MPC_HOLD', task_id=command['task_id'], time=frame.time,
                                           constraint_failures=action['constraint_failures']))
             else:
@@ -183,6 +217,7 @@ class GraspPlanner:
                     arm.command(q, dq)
                     arm.set_width(command['width_m'])
                 self.moving.add(name)
+                self.applied_widths[name] = command['width_m']
                 row.update(status='COMMAND', q_rad=q.tolist(), dq_rad_s=dq.tolist(),
                            ddq_rad_s2=action['ddq'].tolist(), gripper_width_m=command['width_m'],
                            best_acceleration=action['best_acceleration'],
@@ -190,12 +225,16 @@ class GraspPlanner:
                            mpc_wall_ms=action['mpc_wall_ms'])
             self.records.append(row)
 
+    def close(self):
+        self.fleet.close(self.stats)
+
     def write(self, directory):
+        self.close()
         root = Path(directory)
         with (root/'joint_trajectories.jsonl').open('w', encoding='utf-8') as out:
             for row in self.records:
                 out.write(json.dumps(row, allow_nan=False)+'\n')
-        context = dict(n_arms=len(self.models), task_type='conveyor', alg='MR-STORM',
+        context = dict(n_arms=len(self.models), task_type='conveyor', alg='MR-STORM-'+self.options['planning_mode'].upper(),
                        variant_tag=self.options['neighbor_pruning']['mode'],
                        mppi_n_iters=self.options['iterations'], mppi_num_particles=self.options['particles'],
                        state_source='isaac' if self.scene is not None else 'command_replay')
@@ -212,6 +251,8 @@ class GraspPlanner:
         return dict(config=self.options, backend='curobo.ParallelMPPI', control_steps=len(self.records),
                     commands=sum(row['status']=='COMMAND' for row in self.records),
                     holds=sum(row['status']=='HOLD_INFEASIBLE' for row in self.records),
+                    pending=sum(row['status']=='PENDING' for row in self.records),
+                    async_solves=self.fleet.async_counts if self.options['planning_mode']=='async' else None,
                     constraint_failures=dict(Counter(reason for row in self.records
                                                      for reason in row.get('constraint_failures', []))),
                     physical_execution=self.scene is not None and any(row['status']=='COMMAND' for row in self.records))

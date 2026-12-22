@@ -1,5 +1,8 @@
 """Native MR-STORM solver bridge. One original MpcSolver per conveyor arm."""
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from threading import Lock
 from pathlib import Path
 from time import perf_counter, perf_counter_ns
 from types import SimpleNamespace
@@ -9,6 +12,7 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
+from curobo.cuda_robot_model.cuda_robot_model import CudaRobotModel, CudaRobotModelConfig
 from curobo.geom.sdf.world import CollisionCheckerType
 from curobo.geom.types import Cuboid, WorldConfig
 from curobo.rollout.cost.custom.arm_base.dynamic_obs_cost import DynamicObsCost
@@ -58,6 +62,14 @@ class NativeFleet:
         self.planners = {}
         self.previous = {}
         self.reported_failures = {}
+        self.mode = options.get('planning_mode', 'sync')
+        self.board_lock = Lock()
+        self.board = [None] * len(self.names)
+        self.errors = [None] * len(self.names)
+        self.versions = [None] * len(self.names)
+        self.futures = {}
+        self.executor = None
+        self.async_counts = dict(submitted=0, completed=0, discarded=0)
         count = len(models)
         init_runtime_topics(robots_per_env=count)
         topics = get_topics().get_default_env()
@@ -100,6 +112,10 @@ class NativeFleet:
                 raise RuntimeError(f'{name}: inconsistent dynamic obstacle context or UR5 joint order')
             self.planners[name] = planner
             self._check_calibration(name, models[name])
+        if self.mode == 'async':
+            # A separate FK model belongs exclusively to the simulation thread.
+            self.observation_model = CudaRobotModel(CudaRobotModelConfig.from_data_dict(deepcopy(robot)))
+            self.executor = ThreadPoolExecutor(max_workers=count, thread_name_prefix='mrstorm')
 
     def _check_calibration(self, name, model):
         planner = self.planners[name]
@@ -112,42 +128,53 @@ class NativeFleet:
         if not np.allclose(self.bases[name] @ local, model.fk_batch(q), atol=.005, rtol=0):
             raise ValueError(f'{name}: cuRobo TCP does not match calibrated UR5 geometry')
 
-    @torch.no_grad()
-    def step(self, frame, states, commands, stats):
-        active = list(commands)
-        board, errors, measured = [], [], []
+    def _prepare(self, i, name, state, target, frame, publish=True):
+        planner = self.planners[name]
+        q, dq = state
+        task = (target['task_id'], target['revision']) if target else None
+        if task != self.previous.get(name):
+            planner.solver.reset()
+            planner.cmd_state_full = None
+        self.previous[name] = task
+        tensor = planner.solver.tensor_args.to_device
+        current = JointState.from_position(tensor(q).view(1, -1), joint_names=self.joints)
+        current.velocity.copy_(tensor(dq).view(1, -1))
+        planner.update_state(current)
+        pos, _, _, _, _, _, spheres = planner.crm.forward(current.position)
+        base = tensor(self.bases[name])
+        world_positions = spheres[..., :3] @ base[:3, :3].T + base[:3, 3]
+        measured = torch.cat((world_positions, spheres[..., 3:]), dim=-1)[0].clone()
+        if not publish:
+            return measured
+        idle_ee = pos @ base[:3, :3].T + base[:3, 3]
+        plan = planner.get_estimated_plan(self.joints, self.spheres,
+                                          SimpleNamespace(positions=q, velocities=dq),
+                                          naive=target is None)
+        if target is None:
+            world = plan['task_space']
+            for key, pts in [('ee', idle_ee), ('spheres', world_positions)]:
+                world[key]['p'] = pts.expand_as(world[key]['p'])
+        # Published tensors must not alias mutable solver/FK buffers.
+        def snapshot(value):
+            if isinstance(value, dict):
+                return {key: snapshot(item) for key, item in value.items()}
+            return value.detach().clone() if isinstance(value, torch.Tensor) else value
+        plan = snapshot(plan)
+        if self.mode == 'async':
+            torch.cuda.current_stream(device=planner.solver.tensor_args.device).synchronize()
+        error = (max(1.e-5, target['position_error_m']), target['rotation_error_rad']) if target else (.01, 0.)
+        with self.board_lock:
+            self.board[i] = plan
+            self.errors[i] = error
+            self.versions[i] = frame.frame
+        return measured
+
+    def _boards(self):
+        with self.board_lock:
+            return list(self.board), list(self.errors), list(self.versions)
+
+    def _record_contacts(self, frame, measured, stats):
         meta = dict(tphysics=frame.time, w_step=frame.frame)
-        for name in self.names:
-            planner = self.planners[name]
-            q, dq = states[name]
-            target = commands.get(name)
-            task = target['task_id'] if target else None
-            if task != self.previous.get(name):
-                planner.solver.reset()
-                planner.cmd_state_full = None
-            self.previous[name] = task
-            tensor = planner.solver.tensor_args.to_device
-            current = JointState.from_position(tensor(q).view(1, -1), joint_names=self.joints)
-            current.velocity.copy_(tensor(dq).view(1, -1))
-            planner.update_state(current)
-            pos, _, _, _, _, _, spheres = planner.crm.forward(current.position)
-            base = tensor(self.bases[name])
-            world_positions = spheres[..., :3] @ base[:3, :3].T + base[:3, 3]
-            measured.append(torch.cat((world_positions, spheres[..., 3:]), dim=-1)[0])
-            if not active:
-                continue
-            idle_ee = pos @ base[:3, :3].T + base[:3, 3]
-            state = SimpleNamespace(positions=q, velocities=dq)
-            board.append(planner.get_estimated_plan(self.joints, self.spheres, state,
-                                                    naive=target is None))
-            if target is None:
-                # An idle arm publishes measured positions, never stale controls.
-                world = board[-1]['task_space']
-                for key, pts in [('ee', idle_ee), ('spheres', world_positions)]:
-                    world[key]['p'] = pts.expand_as(world[key]['p'])
-            errors.append((max(1.e-5, target['position_error_m']), target['rotation_error_rad'])
-                          if target else (.01, 0.))
-        # Use one shared observation snapshot for each arm's collision-frame count.
         balls = torch.stack(measured)
         distances = torch.cdist(balls[:, None, :, :3], balls[None, :, :, :3],
                                 compute_mode='donot_use_mm_for_euclid_dist')
@@ -155,71 +182,177 @@ class NativeFleet:
         contacts.fill_diagonal_(False)
         for name, hit in zip(self.names, contacts.any(-1).tolist()):
             stats['agent_'+name]['arm_cols'].append((meta, int(hit)))
-        if not active:
+
+    def _solve(self, i, name, frame, state, target, measured, stats, timing=None):
+        meta = dict(tphysics=frame.time, w_step=frame.frame)
+        board, errors, versions = self._boards()
+        planner = self.planners[name]
+        started = perf_counter()
+        planner.solver.update_world(collision_world(self.bases[name], self.belts, frame,
+                                                     target['object_id']))
+        # The original first call sets only own radii. Populate neighbors on
+        # that same control tick before the first scored rollout.
+        if not planner.is_cpred_initialized:
+            planner.update_col_pred(board, i, self.neighbors[i], errors)
+        planner.update_col_pred(board, i, self.neighbors[i], errors)
+        goal = Pose.from_list(pose_list(target['goal']), planner.solver.tensor_args)
+        input_ms = (perf_counter()-started)*1000
+        begin_ns = perf_counter_ns()
+        action = planner.yield_action({planner.ee_link_name: goal})
+        end_ns = perf_counter_ns()
+        if timing is not None:
+            timing.add_call(name, begin_ns, end_ns, planner.solver.rollout_profiler)
+        agent = stats['agent_'+name]
+        if planner.last_rollout_profile is not None:
+            planner.last_rollout_profile['input_host_ms'] = input_ms
+            agent['rollout_timing'].append((meta, planner.last_rollout_profile))
+        js = action.get_ordered_joint_state(self.joints)
+        values = [x.detach().cpu().numpy().reshape(-1).copy()
+                  for x in (js.position, js.velocity, js.acceleration)]
+        if not planner.last_feasible or not np.isfinite(values).all():
+            failures = list(planner.last_constraint_failures)
+            if not np.isfinite(values).all():
+                failures.append('nonfinite_command')
+            # Report once per robot and failure combination, even when profiling is off.
+            if self.reported_failures.get(name) != failures:
+                q, dq = state
+                floor_gaps = measured[:, 2] - measured[:, 3]
+                diagnostic = dict(event='MRSTORM_INFEASIBLE', robot_id=name,
+                                  time_s=frame.time, constraint_failures=failures,
+                                  current_q_rad=q.tolist(), current_dq_rad_s=dq.tolist(),
+                                  min_floor_clearance_m=float(floor_gaps.min().item())
+                                  if torch.isfinite(floor_gaps).all().item() else None,
+                                  proposed_q_rad=values[0].tolist() if np.isfinite(values[0]).all() else None,
+                                  proposed_dq_rad_s=values[1].tolist() if np.isfinite(values[1]).all() else None,
+                                  target_world=target['goal'].tolist())
+                print(json.dumps(diagnostic, allow_nan=False), flush=True)
+                self.reported_failures[name] = failures
+            planner.solver.reset()
+            planner.cmd_state_full = None
+            return dict(constraint_failures=failures, peer_plan_frames=versions,
+                        mpc_wall_ms=(end_ns-begin_ns)/1.e6)
+        length = planner.get_planned_ee_path_length()
+        self.reported_failures.pop(name, None)
+        if length is not None:
+            agent['planned_ee_path_length_m'].append((meta, length))
+        optimizer = planner.solver.solver.optimizers[0]
+        return dict(peer_plan_frames=versions, q=values[0], dq=values[1], ddq=values[2],
+                             best_acceleration=optimizer.best_traj[0].detach().cpu().tolist(),
+                             planned_ee_path_length_m=length, mpc_wall_ms=(end_ns-begin_ns)/1.e6)
+
+    @staticmethod
+    def _command_key(target):
+        if target is None:
+            return None
+        return (target['task_id'], target['revision'], target['phase'])
+
+    @torch.no_grad()
+    def _async_agent(self, i, name, frame, state, target):
+        stats = {'agent_'+name: defaultdict(list)}
+        measured = self._prepare(i, name, state, target, frame)
+        if target is None:
+            return None, stats
+        result = self._solve(i, name, frame, state, target, measured, stats)
+        recorder = getattr(self.planners[name].solver, 'rollout_profiler', None)
+        if recorder is not None:
+            recorder.last_cuda_events = None
+        result['source_frame'] = frame.frame
+        result['source_time_s'] = frame.time
+        return result, stats
+
+    def _collect(self, future, stats):
+        result, local = future.result()
+        for agent, metrics in local.items():
+            for metric, entries in metrics.items():
+                stats[agent][metric].extend(entries)
+        return result
+
+    def _async_step(self, frame, states, commands, stats):
+        # Measure physical contacts on the main thread, independently of worker FK.
+        measured = []
+        tensor = self.planners[self.names[0]].solver.tensor_args.to_device
+        for name in self.names:
+            spheres = self.observation_model.forward(tensor(states[name][0]).view(1, -1))[-1]
+            base = tensor(self.bases[name])
+            xyz = spheres[..., :3] @ base[:3, :3].T + base[:3, 3]
+            measured.append(torch.cat((xyz, spheres[..., 3:]), -1)[0].clone())
+        self._record_contacts(frame, measured, stats)
+        if commands and (any(version is None for version in self.versions)
+                         or (not self.futures and all(v is None for v in self.previous.values()))):
+            # Seed every peer before any background optimizer starts.
+            for i, name in enumerate(self.names):
+                self._prepare(i, name, states[name], None, frame)
+        return self._dispatch_async(frame, states, commands, stats)
+
+    def _dispatch_async(self, frame, states, commands, stats):
+        outputs = {}
+        for i, name in enumerate(self.names):
+            target = commands.get(name)
+            key = self._command_key(target)
+            pending = self.futures.get(name)
+            if pending is not None and pending[0].done():
+                future, old_key = self.futures.pop(name)
+                result = self._collect(future, stats)
+                if result is not None:
+                    self.async_counts['completed'] += 1
+                    if key == old_key:
+                        outputs[name] = result
+                    else:
+                        self.async_counts['discarded'] += 1
+            if name not in self.futures and (target is not None or commands or (pending is not None and pending[1] is not None)):
+                state = tuple(np.array(value, copy=True) for value in states[name])
+                future = self.executor.submit(self._async_agent, i, name, deepcopy(frame), state, deepcopy(target))
+                self.futures[name] = (future, key)
+                if target is not None:
+                    self.async_counts['submitted'] += 1
+            if target is not None:
+                outputs.setdefault(name, dict(pending=True))
+        return outputs
+
+    def close(self, stats):
+        if self.executor is None:
+            return
+        self.executor.shutdown(wait=True)
+        self.executor = None
+        for future, _ in self.futures.values():
+            result = self._collect(future, stats)
+            if result is not None:
+                self.async_counts['completed'] += 1
+                self.async_counts['discarded'] += 1
+        self.futures.clear()
+
+    @torch.no_grad()
+    def step(self, frame, states, commands, stats):
+        if self.mode == 'async':
+            return self._async_step(frame, states, commands, stats)
+        # Seed each neighbor before the first solve, then follow the upstream
+        # sequential publish / sense / solve order on subsequent rounds.
+        if not commands:
+            measured = [self._prepare(i, name, states[name], None, frame, publish=False)
+                        for i, name in enumerate(self.names)]
+            self.board = [None] * len(self.names)
+            self._record_contacts(frame, measured, stats)
             return {}
-        profile = self.profiling
+        initial = any(plan is None for plan in self.board)
+        measured = {}
+        for i, name in enumerate(self.names):
+            if initial or name not in commands:
+                measured[name] = self._prepare(i, name, states[name], commands.get(name), frame)
+        active = list(commands)
         timing = None
-        if profile.get('enabled', False) and profile.get('system_timing', True):
+        if active and self.profiling.get('enabled', False) and self.profiling.get('system_timing', True):
             timing = SystemPlanningFrame(frame.frame, active, device='cuda:0',
-                                         cuda_events=profile.get('cuda_events', True))
+                                         cuda_events=self.profiling.get('cuda_events', True))
         outputs = {}
         for i, name in enumerate(self.names):
             if name not in commands:
                 continue
-            planner = self.planners[name]
-            target = commands[name]
-            started = perf_counter()
-            planner.solver.update_world(collision_world(self.bases[name], self.belts, frame,
-                                                         target['object_id']))
-            # The original first call sets only own radii. Populate neighbors on
-            # that same control tick before the first scored rollout.
-            if not planner.is_cpred_initialized:
-                planner.update_col_pred(board, i, self.neighbors[i], errors)
-            planner.update_col_pred(board, i, self.neighbors[i], errors)
-            goal = Pose.from_list(pose_list(target['goal']), planner.solver.tensor_args)
-            input_ms = (perf_counter()-started)*1000
-            begin_ns = perf_counter_ns()
-            action = planner.yield_action({planner.ee_link_name: goal})
-            end_ns = perf_counter_ns()
-            if timing is not None:
-                timing.add_call(name, begin_ns, end_ns, planner.solver.rollout_profiler)
-            agent = stats['agent_'+name]
-            if planner.last_rollout_profile is not None:
-                planner.last_rollout_profile['input_host_ms'] = input_ms
-                agent['rollout_timing'].append((meta, planner.last_rollout_profile))
-            js = action.get_ordered_joint_state(self.joints)
-            values = [x.detach().cpu().numpy().reshape(-1).copy()
-                      for x in (js.position, js.velocity, js.acceleration)]
-            if not planner.last_feasible or not np.isfinite(values).all():
-                failures = list(planner.last_constraint_failures)
-                if not np.isfinite(values).all():
-                    failures.append('nonfinite_command')
-                # Report once per robot and failure combination, even when profiling is off.
-                if self.reported_failures.get(name) != failures:
-                    q, dq = states[name]
-                    floor_gaps = measured[i][:, 2] - measured[i][:, 3]
-                    diagnostic = dict(event='MRSTORM_INFEASIBLE', robot_id=name,
-                                      time_s=frame.time, constraint_failures=failures,
-                                      current_q_rad=q.tolist(), current_dq_rad_s=dq.tolist(),
-                                      min_floor_clearance_m=float(floor_gaps.min().item())
-                                      if torch.isfinite(floor_gaps).all().item() else None,
-                                      proposed_q_rad=values[0].tolist() if np.isfinite(values[0]).all() else None,
-                                      proposed_dq_rad_s=values[1].tolist() if np.isfinite(values[1]).all() else None,
-                                      target_world=target['goal'].tolist())
-                    print(json.dumps(diagnostic, allow_nan=False), flush=True)
-                    self.reported_failures[name] = failures
-                planner.solver.reset()
-                planner.cmd_state_full = None
-                outputs[name] = dict(constraint_failures=failures)
-                continue
-            length = planner.get_planned_ee_path_length()
-            self.reported_failures.pop(name, None)
-            if length is not None:
-                agent['planned_ee_path_length_m'].append((meta, length))
-            optimizer = planner.solver.solver.optimizers[0]
-            outputs[name] = dict(q=values[0], dq=values[1], ddq=values[2],
-                                 best_acceleration=optimizer.best_traj[0].detach().cpu().tolist(),
-                                 planned_ee_path_length_m=length, mpc_wall_ms=(end_ns-begin_ns)/1.e6)
+            if name not in measured:
+                measured[name] = self._prepare(i, name, states[name], commands[name], frame)
+            outputs[name] = self._solve(i, name, frame, states[name], commands[name], measured[name], stats, timing)
+            outputs[name].update(source_frame=frame.frame, source_time_s=frame.time)
+        self._record_contacts(frame, [measured[name] for name in self.names], stats)
         if timing is not None:
-            stats['system_stats']['planning_round_timing'].append((meta, timing.finish()))
+            stats['system_stats']['planning_round_timing'].append(
+                (dict(tphysics=frame.time, w_step=frame.frame), timing.finish()))
         return outputs

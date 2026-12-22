@@ -25,6 +25,8 @@ def run_case(case_dir, output_dir, config=None, *, export_predictions=False, pla
             if frame.time > config.deadline+1e-6:
                 break
             max_clock_adjustment = max(max_clock_adjustment,abs(frame.time-frame.raw_time))
+            if planner is not None:
+                planner.pace()
             began = perf_counter()
             result = coordinator.step(frame)
             step_ms = (perf_counter()-began)*1000
@@ -34,6 +36,8 @@ def run_case(case_dir, output_dir, config=None, *, export_predictions=False, pla
                 break
     finally:
         stream.close()
+        if planner is not None:
+            planner.close()
     Path(output_dir).mkdir(parents=True,exist_ok=True)
     metadata = dict(metadata,integration_clock_policy='frame/sample_hz; only recorded floating-point jitter normalized',
                     maximum_timestamp_adjustment_s=max_clock_adjustment)

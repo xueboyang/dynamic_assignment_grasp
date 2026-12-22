@@ -43,6 +43,21 @@ python -u run_isaac_assignment.py --config config.mrstorm.json --robots 2 --seco
 python summarize_live_results.py results/live_source
 ```
 
+### 同步与异步基准
+
+在相同场景、随机种子和 MPPI 预算下运行：
+
+```bash
+python -u run_isaac_assignment.py --config config.mrstorm.json --planning-mode sync --neighbor-pruning full --robots 2 --seconds 15 --seed 42 --headless --output-dir results/baseline_sync
+python -u run_isaac_assignment.py --config config.mrstorm.json --planning-mode async --neighbor-pruning full --robots 2 --seconds 15 --seed 42 --headless --output-dir results/baseline_async
+```
+
+`planning_mode` 默认 `sync`，命令行可覆盖 JSON。两种模式共用本项目随附的 CuRobo 求解器。距离剪枝实验将 `full` 换成 `distance`，也可使用 `batched_full` 或 `gnn`。离线 `main.py` 支持相同选项。
+
+同步模式首次求解前初始化全部邻臂预测，之后逐臂发布、读取共享计划并求解，控制轮结束后统一下发。异步模式采用新版 `main.py` 的独立单臂求解和本地共享计划板。Isaac 主线程按观测周期提交最新快照、读取已完成结果。每臂最多一个正在处理的快照。未完成时记录 `PENDING`，保持上次下发指令。任务取消、版本或阶段变化后丢弃不再对应的结果。异步仿真及回放的观测节奏不快于配置采样频率。
+
+`joint_trajectories.jsonl` 记录 `source_frame`、`source_time_s`、`action_age_s` 和 `peer_plan_frames`（按机器人顺序记录求解时读取的计划帧）。`PENDING` 表示尚未获得新动作，`HOLD_INFEASIBLE` 表示求解失败。summary 分别统计 `commands`、`holds`、`pending`，异步另统计 `submitted`、`completed`、`discarded`。同步系统轮计时仅用于同步模式，异步保留单臂 rollout 计时。后台求解耗时由单臂计时记录，主线程 `trajectory_ms` 仅记录其本身的处理时间。两种基准共用软碰撞代价，异步版保留预测过时及重规划冲突的实验条件。
+
 第二条命令在 Isaac Sim Python 环境执行。独立安装的 Isaac Sim 可将 python 换成安装目录的 python.sh 或 python.bat。可选 `--robots 2 4 8 16` 按顺序运行四种规模，分别对应 1、1、2、3 条传送带。默认使用 `conveyor_scene/assets/ur5.usd`，场景负责安装一套双指夹爪。离线回放已经录制的场景可用：
 
 ```bash
@@ -55,7 +70,7 @@ python main.py --case-dir results/live_source/robots_2 --config config.mrstorm.j
 
 1. `assignment_pipeline/` 按观测帧读取物体，执行 AR-RLS 预测、可达窗口计算和 VNS 分配。选定未来抓取时间和世界系 TCP 后，先以场景标定模型检查抓取及抬升 IK。不可达组合退回任务池。
 2. `mr_storm/controller.py` 在任务有效期内以观测时钟更新接近、下降、闭爪和抬升目标。在线读回六轴位置和速度并把第一步指令交给 PhysX。离线用上一步指令更新关节状态。抓取目标来自分配器最近一次有效修订，任务启动后沿用该预测。其他物块按当帧位姿更新为环境障碍，所属任务的目标物从该机械臂的环境碰撞代价中排除。
-3. `mr_storm/native.py` 为每台臂创建独立求解器，按同一帧状态发布计划。执行任务的臂共享策略均值推演的碰撞球轨迹，空闲臂广播实测静止几何。WTA 使用目标位置误差，误差下界为 1e-5 m，空闲臂用 0.01 m。控制周期与观测间隔一致，默认 1/30 秒。传送带、地面和方块采用 cuRobo 的 PRIMITIVE 碰撞检查。
+3. `mr_storm/native.py` 为每台臂创建独立求解器，按同步或异步模式发布计划。执行任务的臂共享策略均值推演的碰撞球轨迹，空闲臂广播实测静止几何。WTA 使用目标位置误差，误差下界为 1e-5 m，空闲臂用 0.01 m。控制目标周期与观测间隔一致，默认 1/30 秒。传送带、地面和方块采用 cuRobo 的 PRIMITIVE 碰撞检查。
 4. `mr_storm/mpc_planner.py` 提取自原 `benchmark_sim.py` 中的 CuPlanner、MpcPlanner 和 publish_robot_context。适配了导入、关节状态设备及配置传参。首次求解安排在所有邻臂发布之后。适配层读出原求解器的 feasible 标志，遇到不可行或非有限指令时保持关节、清除热启动并记录 MPC_HOLD。
 5. `third_party/curobo/src/curobo/` 包含原 MpcSolver → WrapMpc → ParallelMPPI → ArmReacher、动力学、CUDA FK、采样器、代价函数、状态过滤及 C++/CUDA 扩展。邻域计算保留在 `projects_root/projects/dynamic_obs/dynamic_obs_predictor/`。每轮采样、BEST 选择和跨周期平移热启动由原求解链完成。任务切换时重置。
 6. `source_manifest.json` 列出按原始字节复制的文件和 SHA-256。适配代码、提取的类方法及场景模型另行维护。原项目授权文件在 `mr_storm/LICENSE` 和 `third_party/curobo/LICENSE*`。

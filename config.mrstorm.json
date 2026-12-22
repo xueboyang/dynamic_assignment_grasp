@@ -4,6 +4,7 @@
   "grasp_offset": 2.2,
   "planning_lead": 0.2,
   "mr_storm": {
+    "planning_mode": "sync",
     "neighbor_pruning": {
       "mode": "distance"
     },
