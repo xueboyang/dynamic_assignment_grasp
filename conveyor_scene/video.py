@@ -18,7 +18,9 @@ class SimulationVideo:
         self.captures = 0
         self.frame_dir = self.output.parent / "frames"
         self.product = None
+        self.product_path = None
         self.rgb = None
+        self.close_errors = []
         # Frame the entire conveyor row with a fixed perspective.
         width = max(pose[0, 3] for pose in layout.robots.values())
         length = float(layout.station_y[-1])
@@ -33,8 +35,13 @@ class SimulationVideo:
         try:
             rep.orchestrator.set_capture_on_play(False)
             self.product = rep.create.render_product(str(camera_path), (1280, 720))
+            # Newer Replicator releases return a HydraTexture handle, while the
+            # synthetic-data layer behind some Isaac Sim installs expects the
+            # render-product path string when an annotator is detached.
+            self.product_path = (self.product if isinstance(self.product, str)
+                                 else getattr(self.product, 'path', None))
             self.rgb = rep.AnnotatorRegistry.get_annotator('rgb')
-            self.rgb.attach([self.product])
+            self.rgb.attach([self.product_path or self.product])
             self.frame_dir.mkdir()
         except Exception:
             self.close()
@@ -43,8 +50,11 @@ class SimulationVideo:
     def capture(self, world):
         before = float(world.current_time)
         for _ in range(8 if self.captures == 0 else 1):
-            self.rep.orchestrator.step(rt_subframes=2, delta_time=0.0, pause_timeline=False,
-                                       wait_for_render=True)
+            # step() is synchronous on the Replicator API used with Isaac Sim
+            # releases that predate wait_for_render. On newer releases it waits
+            # for rendering by default, so omitting that optional keyword keeps
+            # both APIs blocking until annotator data is ready.
+            self.rep.orchestrator.step(rt_subframes=2, delta_time=0.0, pause_timeline=False)
             if abs(float(world.current_time) - before) > 1e-6:
                 raise SimulationClockError('Video capture unexpectedly advanced simulation time')
             frame = self.rgb.get_data()
@@ -56,20 +66,36 @@ class SimulationVideo:
         self.captures += 1
 
     def close(self):
-        try:
-            if self.rgb is not None:
-                annotator, self.rgb = self.rgb, None
-                annotator.detach([self.product])
-        finally:
-            if self.product is not None:
-                self.product.destroy()
-                self.product = None
+        annotator, self.rgb = self.rgb, None
+        product, product_path = self.product, self.product_path
+        self.product = None
+        self.product_path = None
+        if annotator is not None:
+            try:
+                target = product_path or product
+                if target is not None:
+                    annotator.detach([target])
+                else:
+                    annotator.detach()
+            except Exception as exc:
+                # Cleanup must not replace the original capture/initialization
+                # exception or prevent an otherwise valid video from finishing.
+                self.close_errors.append(f'annotator detach: {exc}')
+        if product is not None:
+            destroy = getattr(product, 'destroy', None)
+            if callable(destroy):
+                try:
+                    destroy()
+                except Exception as exc:
+                    self.close_errors.append(f'render product destroy: {exc}')
 
     def finish(self):
         self.close()
         frames = sorted(self.frame_dir.rglob('rgb_*.png'))
         result = dict(file=None, frames_dir=self.frame_dir.name, fps=self.fps,
                       frames=len(frames), requested_frames=self.captures)
+        if self.close_errors:
+            result['cleanup_errors'] = list(self.close_errors)
         if not frames or len(frames) != self.captures:
             result['error'] = 'Saved RGB frame count does not match the capture count'
             return result
