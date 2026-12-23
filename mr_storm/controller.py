@@ -11,7 +11,8 @@ from scipy.spatial.transform import Rotation
 
 from conveyor_scene.kinematics import Limits, SerialArm
 from conveyor_scene.placement import CONVEYOR_DIRECTION
-from .grasp_orientation import grasp_candidates, select_orientations, apply_orientation
+from .grasp_orientation import (grasp_candidates, perpendicular_jaw_orientations,
+                                select_orientations, apply_orientation)
 from .pick_place import PlacementState, release_goal, on_platform
 from conveyor_scene.layout import build_placement_zones
 from projects_root.experiments.utils.summarize_experiment import summarize_run
@@ -62,6 +63,11 @@ def validate(config, options, hz):
         margin = options['safety_margin']
         if not isinstance(margin, (int, float)) or isinstance(margin, bool) or not math.isfinite(margin) or margin <= 0:
             raise ValueError('safety_margin must be a finite positive number in metres')
+    if 'pregrasp_height_tolerance_m' in options:
+        slack = options['pregrasp_height_tolerance_m']
+        if (not isinstance(slack, (int, float)) or isinstance(slack, bool)
+                or not math.isfinite(slack) or slack < 0):
+            raise ValueError('pregrasp_height_tolerance_m must be finite and nonnegative')
     for key in ('iterations', 'particles', 'horizon'):
         if type(options[key]) is not int or options[key] < 1:
             raise ValueError(f'{key} must be a positive integer')
@@ -119,10 +125,21 @@ class GraspPlanner:
                               Limits(**data['joint_limits']))
             self.models[name] = model
             if self.static_wait_avoidance:
-                goal = model.home.copy()
-                goal[:3, 3] = (np.array(data['base_pose']) @ np.array([.20, -.35, .38, 1.]))[:3]
-                model.ik(goal, model.q_ref)
-                self.wait_goals[name] = goal
+                position = (np.array(data['base_pose']) @ np.array([.20, -.35, .38, 1.]))[:3]
+                ready = []
+                for orientation in perpendicular_jaw_orientations(CONVEYOR_DIRECTION):
+                    goal = np.eye(4)
+                    goal[:3, :3] = orientation
+                    goal[:3, 3] = position
+                    try:
+                        q = model.ik(goal, model.q_ref)
+                    except ValueError:
+                        continue
+                    travel = float(np.max(np.abs(q-model.q_ref)/model.limits.velocity))
+                    ready.append((travel, goal))
+                if not ready:
+                    raise ValueError(f'{name}: no upright perpendicular wait orientation has IK')
+                self.wait_goals[name] = min(ready, key=lambda item: item[0])[1]
             initial = (initial_states or {}).get(name, {})
             self.states[name] = (np.array(initial.get('q', model.q_ref), float),
                                  np.array(initial.get('dq', np.zeros(6)), float))
@@ -221,6 +238,16 @@ class GraspPlanner:
         position, rotation = errors(self.poses[robot_id], goal)
         return position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']
 
+    def _pregrasp_ready(self, robot_id, goal):
+        """Allow descent when aligned over the block and never below pregrasp height."""
+        actual = self.poses[robot_id]
+        horizontal = float(np.linalg.norm(actual[:2, 3]-goal[:2, 3]))
+        _, rotation = errors(actual, goal)
+        minimum_z = goal[2, 3]-self.options.get('pregrasp_height_tolerance_m', .01)
+        return (horizontal <= self.options['grasp_tolerance_m']
+                and rotation <= self.options['grasp_tolerance_rad']
+                and float(actual[2, 3]) >= minimum_z)
+
     def _latest_close(self, task):
         if getattr(self, 'requires_placement', False):
             return min(task.grasp_time+self.options['grasp_late_tolerance_s'],
@@ -311,13 +338,13 @@ class GraspPlanner:
             tracked_pregrasp[2, 3] += self.options['approach_height']
             if now < task.grasp_time-1e-6:
                 phase, goal = 'intercept', predicted_pregrasp
-                task.approach_reached = self._pose_reached(task.robot_id, predicted_pregrasp)
+                task.approach_reached = self._pregrasp_ready(task.robot_id, predicted_pregrasp)
             elif getattr(task, 'descent_started', False):
                 # Once descent has begun, continue tracking the low grasp
                 # pose through closure; never return to the pregrasp branch.
                 goal = tracked_low
                 phase = 'close' if self._pose_reached(task.robot_id, tracked_low) else 'descend'
-            elif not self._pose_reached(task.robot_id, tracked_pregrasp):
+            elif not self._pregrasp_ready(task.robot_id, tracked_pregrasp):
                 # Never descend toward the cube while still outside the
                 # collision-free pregrasp envelope. Keep following the moving
                 # pregrasp until it is actually reached.

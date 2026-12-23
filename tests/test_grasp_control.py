@@ -6,7 +6,7 @@ import numpy as np
 from assignment_pipeline.types import ObjectObservation, StepResult
 from dynamic_grasp_toolkit import Pose
 from mr_storm.controller import GraspPlanner
-from mr_storm.grasp_orientation import grasp_candidates
+from mr_storm.grasp_orientation import grasp_candidates, perpendicular_jaw_orientations
 from mr_storm.pick_place import PlacementState, on_platform
 
 
@@ -155,14 +155,22 @@ class InterceptPlaceTest(unittest.TestCase):
         self.assertEqual(tracking['phase'], 'intercept')
         self.assertAlmostEqual(tracking['goal'][1, 3], .04)
         self.assertAlmostEqual(tracking['goal'][2, 3], planner.options['approach_height'])
-        planner.poses['left'] = tracking['goal'].copy()
+        # Aligned in XY, safely above pregrasp Z, but outside the 3-D 25 mm
+        # ball: this must still authorize descent.
+        planner.poses['left'] = np.eye(4)
+        planner.poses['left'][:3, 3] = [.017, .026, .1226]
+        ready = planner._target(task, 3.1)
+        self.assertEqual(ready['phase'], 'descend')
+        self.assertEqual(ready['width_m'], .09)
+        self.assertAlmostEqual(ready['goal'][1, 3], .04)
+        self.assertAlmostEqual(ready['goal'][2, 3], 0.)
+        planner.poses['left'] = ready['goal'].copy()
         planner.observed_objects = {'box': Pose(3.15, [0., .05, 0.], [1.,0.,0.,0.])}
-        descent = planner._target(task, 3.15)
-        self.assertEqual(descent['phase'], 'descend')
-        self.assertEqual(descent['width_m'], .09)
-        self.assertAlmostEqual(descent['goal'][1, 3], .05)
-        self.assertAlmostEqual(descent['goal'][2, 3], 0.)
-        planner.poses['left'] = descent['goal'].copy()
+        close_start = planner._target(task, 3.15)
+        self.assertEqual(close_start['phase'], 'close')
+        self.assertEqual(close_start['width_m'], .045)
+        self.assertAlmostEqual(close_start['goal'][1, 3], .05)
+        planner.poses['left'] = close_start['goal'].copy()
         planner.observed_objects = {'box': Pose(3.2, [0., .06, 0.], [1.,0.,0.,0.])}
         close = planner._target(task, 3.2)
         self.assertEqual(close['phase'], 'close')
@@ -191,6 +199,13 @@ class InterceptPlaceTest(unittest.TestCase):
                                    direct=False, conveyor_direction=(0., 1., 0.))
         self.assertEqual({candidate.yaw_deg for candidate in options}, {0, 180})
         self.assertTrue(all(candidate.jaw_motion_alignment < 1e-9 for candidate in options))
+
+    def test_ready_orientation_keeps_jaw_perpendicular_to_conveyor(self):
+        motion = np.array([0., 1., 0.])
+        for orientation in perpendicular_jaw_orientations(motion):
+            self.assertLess(abs(float(orientation[:, 0] @ motion)), 1e-12)
+            np.testing.assert_allclose(orientation[:, 2], [0., 0., -1.])
+            self.assertAlmostEqual(np.linalg.det(orientation), 1.)
 
     def test_transfer_requires_physical_lift_and_release_requires_settled_object(self):
         planner, task = self._intercept()

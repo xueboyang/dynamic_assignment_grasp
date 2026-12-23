@@ -124,7 +124,7 @@ class SourceMigrationTests(unittest.TestCase):
         options = settings.pop('mr_storm')
         cfg = PipelineConfig.from_dict(settings)
         planner = GraspPlanner(data['robots'], data['layout'], cfg, options, None, 30., 2)
-        self.assertEqual(planner.fleet.effective_cost_options['pose_weight'][:2], [1000., 20.])
+        self.assertEqual(planner.fleet.effective_cost_options['pose_weight'][:2], [500., 50.])
         name = 'left'
         target = planner.models[name].fk(planner.states[name][0])
         target[2,3] -= .03

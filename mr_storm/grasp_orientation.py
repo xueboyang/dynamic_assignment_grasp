@@ -15,6 +15,21 @@ class GraspCandidate:
     spheres: np.ndarray
 
 
+def perpendicular_jaw_orientations(conveyor_direction=(0., 1., 0.)):
+    """Return down-facing rotations with TCP X perpendicular to belt motion."""
+    motion = np.asarray(conveyor_direction, dtype=float)
+    motion /= np.linalg.norm(motion)
+    approach = np.array([0., 0., -1.])
+    jaw = np.cross(approach, motion)
+    jaw /= np.linalg.norm(jaw)
+    result = []
+    for sign in (1., -1.):
+        x_axis = sign*jaw
+        y_axis = np.cross(approach, x_axis)
+        result.append(np.column_stack((x_axis, y_axis, approach)))
+    return tuple(result)
+
+
 def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *, direct=False,
                      conveyor_direction=(0., 1., 0.), jaw_alignment_tolerance=.1):
     original = np.asarray(item['selected_target']['tcp_transform'], dtype=float)

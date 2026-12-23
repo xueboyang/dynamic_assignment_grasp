@@ -12,11 +12,12 @@
     "particles": 80,
     "horizon": 20,
     "lift_height": 0.1,
-    "approach_height": 0.03,
+    "approach_height": 0.06,
     "descent_duration": 0.6,
     "close_duration": 0.2,
     "grasp_tolerance_m": 0.025,
     "grasp_tolerance_rad": 0.2,
+    "pregrasp_height_tolerance_m": 0.01,
     "profiling": {
       "enabled": true,
       "warmup_steps": 10,
@@ -24,8 +25,8 @@
       "cuda_events": true,
       "system_timing": true
     },
-    "rotation_weight": 1000.0,
-    "position_weight": 20.0,
+    "rotation_weight": 500.0,
+    "position_weight": 50.0,
     "wta_trust": 1.0,
     "safety_margin": 0.02,
     "descent_deadline": {
