@@ -16,12 +16,14 @@ from curobo.cuda_robot_model.cuda_robot_model import CudaRobotModel, CudaRobotMo
 from curobo.geom.sdf.world import CollisionCheckerType
 from curobo.geom.types import Cuboid, WorldConfig
 from curobo.rollout.cost.custom.arm_base.dynamic_obs_cost import DynamicObsCost
+from curobo.rollout.cost.pose_cost import PoseCost
 from curobo.types.math import Pose
 from curobo.types.state import JointState
 from curobo.util_file import load_yaml
 from projects_root.projects.dynamic_obs.dynamic_obs_predictor.runtime_topics import get_topics, init_runtime_topics
 from projects_root.experiments.utils.system_timing import SystemPlanningFrame
 from .mpc_planner import MpcPlanner, publish_robot_context
+from .deadline_cost import DescentTimeWeights
 
 CONFIG = Path(__file__).resolve().parent / 'configs'
 
@@ -53,6 +55,27 @@ def collision_world(base, belts, frame=None, target=None):
     return WorldConfig(cuboid=boxes)
 
 
+class DeadlinePoseCost(PoseCost):
+    """Apply the descent time weighting to the original CUDA pose cost."""
+
+    def __init__(self, config, traj_dt, descent_duration, urgency_gain, deadline_gain):
+        super().__init__(config)
+        self.time_weights = DescentTimeWeights(self.tensor_args, traj_dt, descent_duration,
+                                              urgency_gain, deadline_gain)
+
+    def set_remaining_time(self, remaining_s):
+        return self.time_weights.set_remaining_time(remaining_s)
+
+    def forward(self, ee_pos_batch, ee_rot_batch, goal, link_name=None):
+        cost = super().forward(ee_pos_batch, ee_rot_batch, goal, link_name)
+        return self.time_weights.apply(cost)
+
+    def forward_out_distance(self, ee_pos_batch, ee_rot_batch, goal, link_name=None):
+        cost, rotation, position = super().forward_out_distance(
+            ee_pos_batch, ee_rot_batch, goal, link_name)
+        return self.time_weights.apply(cost), rotation, position
+
+
 class NativeFleet:
     def __init__(self, models, workspaces, belts, options, dt, object_count):
         self.names = list(models)
@@ -60,6 +83,7 @@ class NativeFleet:
         self.belts = belts
         self.profiling = options['profiling']
         self.planners = {}
+        self.deadline_costs = {}
         self.previous = {}
         self.reported_failures = {}
         self.mode = options.get('planning_mode', 'sync')
@@ -119,6 +143,18 @@ class NativeFleet:
             planner = MpcPlanner(pose_list(self.bases[name]), args, deepcopy(robot),
                                  collision_world(self.bases[name], belts), particle,
                                  profiling_cfg=self.profiling, record_planned_ee_path_length=True)
+            deadline = options.get('descent_deadline')
+            if deadline is not None:
+                # Only the sampled MPPI objective is changed. The safety and
+                # convergence rollouts retain their original pose cost.
+                rollout = planner.solver.solver.optimizers[0].rollout_fn
+                cost = DeadlinePoseCost(deepcopy(rollout.cost_cfg.pose_cfg),
+                                        rollout.dynamics_model.traj_dt.detach().cpu().numpy(),
+                                        options['descent_duration'], **deadline)
+                if not rollout.goal_cost.enabled:
+                    cost.disable_cost()
+                rollout.goal_cost = cost
+                self.deadline_costs[name] = cost
             predictor = planner.get_col_pred()
             if predictor is None or predictor.robot_id != i or planner.ordered_j_names != self.joints:
                 raise RuntimeError(f'{name}: inconsistent dynamic obstacle context or UR5 joint order')
@@ -219,6 +255,13 @@ class NativeFleet:
             planner.update_col_pred(board, i, self.neighbors[i], errors)
         planner.update_col_pred(board, i, self.neighbors[i], errors)
         goal = Pose.from_list(pose_list(target['goal']), planner.solver.tensor_args)
+        deadline_metadata = {}
+        if name in self.deadline_costs:
+            remaining = target['grasp_time_remaining_s'] if target['phase'] == 'descend' else None
+            details = self.deadline_costs[name].set_remaining_time(remaining)
+            if details is not None:
+                deadline_metadata['descent_deadline'] = dict(
+                    grasp_time_remaining_s=remaining, **details)
         input_ms = (perf_counter()-started)*1000
         begin_ns = perf_counter_ns()
         action = planner.yield_action({planner.ee_link_name: goal})
@@ -253,7 +296,7 @@ class NativeFleet:
             planner.solver.reset()
             planner.cmd_state_full = None
             return dict(constraint_failures=failures, peer_plan_frames=versions,
-                        mpc_wall_ms=(end_ns-begin_ns)/1.e6)
+                        mpc_wall_ms=(end_ns-begin_ns)/1.e6, **deadline_metadata)
         length = planner.get_planned_ee_path_length()
         self.reported_failures.pop(name, None)
         if length is not None:
@@ -261,7 +304,8 @@ class NativeFleet:
         optimizer = planner.solver.solver.optimizers[0]
         return dict(peer_plan_frames=versions, q=values[0], dq=values[1], ddq=values[2],
                              best_acceleration=optimizer.best_traj[0].detach().cpu().tolist(),
-                             planned_ee_path_length_m=length, mpc_wall_ms=(end_ns-begin_ns)/1.e6)
+                             planned_ee_path_length_m=length, mpc_wall_ms=(end_ns-begin_ns)/1.e6,
+                             **deadline_metadata)
 
     @staticmethod
     def _command_key(target):

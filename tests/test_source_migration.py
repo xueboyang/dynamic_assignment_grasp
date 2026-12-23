@@ -81,6 +81,41 @@ class SourceMigrationTests(unittest.TestCase):
         self.assertFalse(planner.requests)
 
     @unittest.skipUnless(os.environ.get('MRSTORM_NATIVE_TEST') == '1', 'Enable with MRSTORM_NATIVE_TEST=1')
+    def test_native_descent_deadline(self):
+        from assignment_pipeline.types import ObjectObservation
+        from dynamic_grasp_toolkit import Pose
+
+        data = json.loads((ROOT/'conveyor_scene/demo_calibration.json').read_text(encoding='utf-8'))
+        cfg, options = configuration()
+        options['descent_deadline'] = dict(urgency_gain=2., deadline_gain=4.)
+        options['profiling']['warmup_steps'] = 0
+        planner = GraspPlanner(data['robots'], data['layout'], cfg, options, None, 30., 2)
+        name = next(iter(planner.models))
+        target = planner.models[name].fk(planner.states[name][0])
+        target[2, 3] -= .03
+        object_pose = Pose(0., [.5, -.7, .205], [1., 0., 0., 0.])
+        planner.requests['deadline'] = dict(
+            selected_target=dict(tcp_transform=target, object_position_m=object_pose.position,
+                                 object_quaternion_wxyz=[1., 0., 0., 0.]),
+            trajectory_revision=1)
+        task = SimpleNamespace(grasp_time=.2, finish_time=1.6, robot_id=name, task_id='deadline',
+                               object_id='box', failure_reason=None, grasp_checked=False,
+                               approach_reached=True, grasp_confirmed=False, close_started_at=None)
+        frame = ObservationFrame(0, 0., 0., {'box': ObjectObservation(object_pose, (0., 0., 0.))})
+        try:
+            planner.observe(frame)
+            planner.control(frame, {'deadline': task}, StepResult(0.))
+            row = planner.records[0]
+            self.assertEqual(row['phase'], 'descend')
+            self.assertIn(row['status'], ('COMMAND', 'HOLD_INFEASIBLE'))
+            self.assertAlmostEqual(row['descent_deadline']['grasp_time_remaining_s'], .2)
+            self.assertGreater(row['descent_deadline']['deadline_pose_weight_max'], 1.)
+            rollout = planner.fleet.planners[name].solver.solver.optimizers[0].rollout_fn
+            self.assertIs(rollout.goal_cost, planner.fleet.deadline_costs[name])
+        finally:
+            planner.close()
+
+    @unittest.skipUnless(os.environ.get('MRSTORM_NATIVE_TEST') == '1', 'Enable with MRSTORM_NATIVE_TEST=1')
     def test_native_control(self):
         data = json.loads((ROOT/'conveyor_scene/demo_calibration.json').read_text(encoding='utf-8'))
         cfg, options = configuration()

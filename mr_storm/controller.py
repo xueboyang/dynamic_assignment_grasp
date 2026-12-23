@@ -28,6 +28,14 @@ def validate(config, options, hz):
     if options.get('planning_mode', 'sync') not in ('sync', 'async'):
         raise ValueError('planning_mode must be sync or async')
     NeighborPruning(**options['neighbor_pruning'])
+    deadline = options.get('descent_deadline')
+    if deadline is not None:
+        if not isinstance(deadline, dict) or set(deadline) != {'urgency_gain', 'deadline_gain'}:
+            raise ValueError('descent_deadline requires urgency_gain and deadline_gain')
+        for key, value in deadline.items():
+            if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                    or not math.isfinite(value) or value < 0):
+                raise ValueError(f'{key} must be finite and nonnegative')
     for key in ('rotation_weight', 'wta_trust'):
         if key in options:
             value = options[key]
@@ -228,9 +236,14 @@ class GraspPlanner:
                 phase = 'descend'
 
         position, rotation = errors(self.poses[task.robot_id], goal)
-        return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
-                    task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
-                    width_m=.045 if phase in ('close', 'lift') else .09)
+        command = dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
+                       task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
+                       width_m=.045 if phase in ('close', 'lift') else .09)
+        if self.options.get('descent_deadline') is not None:
+            command['grasp_time_remaining_s'] = task.grasp_time - now
+            command['latest_close_remaining_s'] = (
+                task.finish_time - self.options['close_duration'] - self.observation_dt - now)
+        return command
 
     def _hold(self, name, width=.09):
         q = self.states[name][0]
@@ -295,6 +308,11 @@ class GraspPlanner:
             if observed is not None:
                 row.update(object_world_m=observed.position.tolist(), object_z_m=float(observed.position[2]))
             action = outputs[name]
+            for key in ('grasp_time_remaining_s', 'latest_close_remaining_s'):
+                if key in command:
+                    row[key] = command[key]
+            if 'descent_deadline' in action:
+                row['descent_deadline'] = action['descent_deadline']
             if 'source_frame' in action:
                 row.update(source_frame=action['source_frame'], source_time_s=action['source_time_s'],
                            action_age_s=frame.time-action['source_time_s'])

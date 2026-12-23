@@ -63,6 +63,52 @@ def _task():
                            approach_reached=True, close_started_at=None)
 
 
+class DeadlineCostTest(unittest.TestCase):
+    def test_deadline_weights_prioritize_early_arrival_and_saturate_when_late(self):
+        from mr_storm.deadline_cost import deadline_weights
+        times = np.array([0., .03, .07, .11, .15])
+        far = deadline_weights(times, .6, .6, 2., 4.)
+        near = deadline_weights(times, .07, .6, 2., 4.)
+        late = deadline_weights(times, -.1, .6, 2., 4.)
+        self.assertEqual(near[0], 1.)
+        self.assertTrue(np.all(near[1:] > far[1:]))
+        self.assertAlmostEqual(near[2], near[-1])
+        np.testing.assert_allclose(late[1:], 7.)
+        # Equal unweighted totals, but a trajectory that reaches the
+        # target before the deadline wins the weighted comparison.
+        earlier = np.array([5., 4., 0., 0., 0.])
+        later = np.array([5., 0., 4., 0., 0.])
+        self.assertLess(earlier @ near, later @ near)
+
+    def test_pose_cost_weighting_and_reset(self):
+        import torch
+        from curobo.types.base import TensorDeviceType
+        from mr_storm.deadline_cost import DescentTimeWeights
+        tensor_args = TensorDeviceType(device=torch.device('cpu'))
+        cost = DescentTimeWeights(tensor_args, [.01, .03, .04, .04], .6, 2., 4.)
+        details = cost.set_remaining_time(.07)
+        self.assertAlmostEqual(details['rollout_horizon_s'], .11)
+        self.assertEqual(details['deadline_node_index'], 2)
+        raw = torch.ones((3, 4))
+        self.assertGreater(float(cost.apply(raw)[:, -1].min()), 1.)
+        torch.testing.assert_close(cost.apply(raw)[0], cost.apply(raw)[1])
+        torch.testing.assert_close(raw, torch.ones_like(raw))
+        cost.set_remaining_time(None)
+        self.assertIs(cost.apply(raw), raw)
+
+    def test_descent_command_reports_both_deadlines(self):
+        planner = _planner()
+        planner.options['descent_deadline'] = dict(urgency_gain=2., deadline_gain=4.)
+        planner.poses['left'][2, 3] = .1
+        command = planner._target(_task(), 2.8)
+        self.assertEqual(command['phase'], 'descend')
+        self.assertAlmostEqual(command['grasp_time_remaining_s'], .2)
+        self.assertAlmostEqual(command['latest_close_remaining_s'], 4.4-.2-1/30-2.8)
+        command = planner._target(_task(), 3.2)
+        self.assertLess(command['grasp_time_remaining_s'], 0.)
+        self.assertGreater(command['latest_close_remaining_s'], 0.)
+
+
 class GraspControlTest(unittest.TestCase):
     def test_close_phase_commands_real_gripper_joints(self):
         planner = _planner()
