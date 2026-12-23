@@ -121,6 +121,8 @@ class NativeFleet:
         dynamic['neighbor_pruning'] = options['neighbor_pruning']
         if 'rotation_weight' in options:
             particle['cost']['pose_cfg']['weight'][0] = float(options['rotation_weight'])
+        if 'position_weight' in options:
+            particle['cost']['pose_cfg']['weight'][1] = float(options['position_weight'])
         if 'wta_trust' in options:
             dynamic['wta_trust'] = float(options['wta_trust'])
         if self.static_avoidance:

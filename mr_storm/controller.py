@@ -52,7 +52,7 @@ def validate(config, options, hz):
             if (not isinstance(value, (int, float)) or isinstance(value, bool)
                     or not math.isfinite(value) or value < 0):
                 raise ValueError(f'{key} must be finite and nonnegative')
-    for key in ('rotation_weight', 'wta_trust'):
+    for key in ('rotation_weight', 'position_weight', 'wta_trust'):
         if key in options:
             value = options[key]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
@@ -130,6 +130,7 @@ class GraspPlanner:
         obstacles = list(layout['belts']) + list(self.placement_zones.values())
         self.fleet = NativeFleet(self.models, workspaces, obstacles, self.options, 1/hz, object_count)
         self.options['rotation_weight'] = self.fleet.effective_cost_options['pose_weight'][0]
+        self.options['position_weight'] = self.fleet.effective_cost_options['pose_weight'][1]
         self.options['wta_trust'] = self.fleet.effective_cost_options['wta_trust']
         self.options['safety_margin'] = self.fleet.effective_cost_options['safety_margin']
         self.moving = set()

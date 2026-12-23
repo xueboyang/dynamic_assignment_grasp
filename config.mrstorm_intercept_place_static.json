@@ -24,7 +24,8 @@
       "cuda_events": true,
       "system_timing": true
     },
-    "rotation_weight": 100.0,
+    "rotation_weight": 1000.0,
+    "position_weight": 20.0,
     "wta_trust": 1.0,
     "safety_margin": 0.02,
     "descent_deadline": {
