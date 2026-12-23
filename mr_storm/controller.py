@@ -161,7 +161,7 @@ class GraspPlanner:
                 continue
             options = grasp_candidates(item, self.models[name], self.states[name][0],
                                        self.options['approach_height'], self.options['lift_height'],
-                                       self.fleet.target_spheres, direct=self.requires_placement,
+                                       self.fleet.target_spheres, direct=False,
                                        conveyor_direction=CONVEYOR_DIRECTION)
             if not options:
                 rejected.append(dict(task_id=task_id, reason='IK_UNREACHABLE'))
@@ -300,14 +300,39 @@ class GraspPlanner:
         elif task.close_started_at is not None:
             phase = 'close'
             goal = self._tracked_goal(item, observed)
-        elif now >= task.grasp_time-1e-6 and now <= self._latest_close(task)+1e-6:
-            current_goal = self._tracked_goal(item, observed)
-            # From the nominal interception time onward, keep chasing the
-            # observed block. Switching only after arrival would keep MPPI on
-            # the stale predicted pose while the conveyor continues moving.
-            goal = current_goal
-            if self._pose_reached(task.robot_id, current_goal):
-                phase, goal = 'close', current_goal
+        else:
+            # Keep the gripper at a collision-free pregrasp clearance while
+            # intercepting. After the nominal time it follows the observed
+            # object; it descends only after the pregrasp pose has been reached.
+            predicted_pregrasp = goal.copy()
+            predicted_pregrasp[2, 3] += self.options['approach_height']
+            tracked_low = self._tracked_goal(item, observed)
+            tracked_pregrasp = tracked_low.copy()
+            tracked_pregrasp[2, 3] += self.options['approach_height']
+            if now < task.grasp_time-1e-6:
+                phase, goal = 'intercept', predicted_pregrasp
+                task.approach_reached = self._pose_reached(task.robot_id, predicted_pregrasp)
+            elif getattr(task, 'descent_started', False):
+                # Once descent has begun, continue tracking the low grasp
+                # pose through closure; never return to the pregrasp branch.
+                goal = tracked_low
+                phase = 'close' if self._pose_reached(task.robot_id, tracked_low) else 'descend'
+            elif not self._pose_reached(task.robot_id, tracked_pregrasp):
+                # Never descend toward the cube while still outside the
+                # collision-free pregrasp envelope. Keep following the moving
+                # pregrasp until it is actually reached.
+                phase, goal = 'intercept', tracked_pregrasp
+                task.approach_reached = False
+            elif task.close_started_at is None and now <= self._latest_close(task)+1e-6:
+                # Descend and close while continuously tracking the moving
+                # object. MPPI dynamics determine the fastest feasible descent.
+                task.approach_reached = True
+                task.descent_started = True
+                goal = tracked_low
+                if self._pose_reached(task.robot_id, tracked_low):
+                    phase = 'close'
+                else:
+                    phase = 'descend'
         position, rotation = errors(self.poses[task.robot_id], goal)
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
                     task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],

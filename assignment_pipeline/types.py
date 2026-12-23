@@ -166,6 +166,7 @@ class Task:
     grasp_confirmed: bool = False
     failure_reason: str | None = None
     approach_reached: bool = False
+    descent_started: bool = False
     close_started_at: float | None = None
     placement_confirmed: bool = False
 

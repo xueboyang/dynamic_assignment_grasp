@@ -142,7 +142,7 @@ class SourceMigrationTests(unittest.TestCase):
             self.assertEqual([row['phase'] for row in planner.records], ['intercept','avoid'])
             self.assertEqual([row['priority_role'] for row in planner.records], ['task','yield'])
             self.assertEqual(planner.fleet.priority_errors, [(1.,0.),(3.,0.)])
-            self.assertTrue(planner.records[0]['descent_deadline']['early_clearance_enabled'])
+            self.assertFalse(planner.records[0]['descent_deadline']['early_clearance_enabled'])
             self.assertEqual(planner.fleet.effective_cost_options['wta_trust'], 1.)
             self.assertEqual(planner.records[1]['peer_plan_frames'][0], 0)
         finally:

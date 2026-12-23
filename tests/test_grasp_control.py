@@ -139,19 +139,35 @@ class InterceptPlaceTest(unittest.TestCase):
         task.finish_time = 7.
         return planner, task
 
-    def test_intercept_tracks_observed_block_after_nominal_time(self):
+    def test_intercept_uses_pregrasp_then_tracks_during_fast_descent_close(self):
         planner, task = self._intercept()
         task.approach_reached = False
         planner.observed_objects = {'box': Pose(2., [0., -.06, 0.], [1.,0.,0.,0.])}
         early = planner._target(task, 2.)
         self.assertEqual(early['phase'], 'intercept')
-        np.testing.assert_allclose(early['goal'], np.eye(4))
+        self.assertAlmostEqual(early['goal'][2, 3], planner.options['approach_height'])
+        self.assertEqual(early['width_m'], .09)
+        planner.poses['left'] = early['goal'].copy()
+        self.assertEqual(planner._target(task, 2.1)['phase'], 'intercept')
+        self.assertTrue(task.approach_reached)
         planner.observed_objects = {'box': Pose(3.1, [0., .04, 0.], [1.,0.,0.,0.])}
-        late = planner._target(task, 3.1)
-        self.assertEqual(late['phase'], 'intercept')
-        self.assertAlmostEqual(late['goal'][1, 3], .04)
-        planner.observed_objects = {'box': Pose(3.2, [0., 0., 0.], [1.,0.,0.,0.])}
-        self.assertEqual(planner._target(task, 3.2)['phase'], 'close')
+        tracking = planner._target(task, 3.1)
+        self.assertEqual(tracking['phase'], 'intercept')
+        self.assertAlmostEqual(tracking['goal'][1, 3], .04)
+        self.assertAlmostEqual(tracking['goal'][2, 3], planner.options['approach_height'])
+        planner.poses['left'] = tracking['goal'].copy()
+        planner.observed_objects = {'box': Pose(3.15, [0., .05, 0.], [1.,0.,0.,0.])}
+        descent = planner._target(task, 3.15)
+        self.assertEqual(descent['phase'], 'descend')
+        self.assertEqual(descent['width_m'], .09)
+        self.assertAlmostEqual(descent['goal'][1, 3], .05)
+        self.assertAlmostEqual(descent['goal'][2, 3], 0.)
+        planner.poses['left'] = descent['goal'].copy()
+        planner.observed_objects = {'box': Pose(3.2, [0., .06, 0.], [1.,0.,0.,0.])}
+        close = planner._target(task, 3.2)
+        self.assertEqual(close['phase'], 'close')
+        self.assertEqual(close['width_m'], .045)
+        self.assertAlmostEqual(close['goal'][1, 3], .06)
 
     def test_grasp_candidates_keep_closing_axis_perpendicular_to_conveyor(self):
         class _Model:
@@ -172,7 +188,7 @@ class InterceptPlaceTest(unittest.TestCase):
         item = dict(robot_id='left', selected_target=dict(tcp_transform=target))
         options = grasp_candidates(item, _Model(), np.zeros(6), .1, .1,
                                    lambda robot_id, joints: np.zeros((len(joints), 1, 4)),
-                                   direct=True, conveyor_direction=(0., 1., 0.))
+                                   direct=False, conveyor_direction=(0., 1., 0.))
         self.assertEqual({candidate.yaw_deg for candidate in options}, {0, 180})
         self.assertTrue(all(candidate.jaw_motion_alignment < 1e-9 for candidate in options))
 

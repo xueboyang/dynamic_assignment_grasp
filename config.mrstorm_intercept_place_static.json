@@ -12,7 +12,7 @@
     "particles": 80,
     "horizon": 20,
     "lift_height": 0.1,
-    "approach_height": 0.1,
+    "approach_height": 0.06,
     "descent_duration": 0.6,
     "close_duration": 0.2,
     "grasp_tolerance_m": 0.025,
@@ -38,7 +38,7 @@
     "release_duration_s": 0.4,
     "static_wait_avoidance": true,
     "static_priority_collision_ratio": 3.0,
-    "intercept_clearance_weight": 3000.0
+    "intercept_clearance_weight": 0.0
   },
   "static_priority_order": [
     "left",
