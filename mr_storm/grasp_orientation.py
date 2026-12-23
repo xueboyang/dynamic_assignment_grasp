@@ -14,7 +14,7 @@ class GraspCandidate:
     spheres: np.ndarray
 
 
-def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk):
+def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *, direct=False):
     original = np.asarray(item['selected_target']['tcp_transform'], dtype=float)
     initial_rotation = model.fk(q0)[:3, :3]
     valid = []
@@ -27,8 +27,17 @@ def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk):
         lift = target.copy()
         lift[2, 3] += lift_height
         try:
-            q_pre = model.ik(pregrasp, q0)
-            q_grasp = model.ik(target, q_pre)
+            if direct:
+                try:
+                    q_grasp = model.ik(target, q0)
+                except ValueError:
+                    # A nearby IK seed improves branch discovery; it does not
+                    # impose a pregrasp waypoint on the MPC trajectory.
+                    q_grasp = model.ik(target, model.ik(pregrasp, q0))
+                q_pre = q_grasp
+            else:
+                q_pre = model.ik(pregrasp, q0)
+                q_grasp = model.ik(target, q_pre)
             q_lift = model.ik(lift, q_grasp)
         except ValueError:
             continue

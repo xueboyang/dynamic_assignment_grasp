@@ -11,6 +11,8 @@ from scipy.spatial.transform import Rotation
 
 from conveyor_scene.kinematics import Limits, SerialArm
 from .grasp_orientation import grasp_candidates, select_orientations, apply_orientation
+from .pick_place import PlacementState, release_goal, on_platform
+from conveyor_scene.layout import build_placement_zones
 from projects_root.experiments.utils.summarize_experiment import summarize_run
 from projects_root.experiments.utils.timing_results import timing_rows
 from projects_root.projects.dynamic_obs.dynamic_obs_predictor.neighbor_pruning import NeighborPruning
@@ -28,6 +30,20 @@ def validate(config, options, hz):
     if options.get('planning_mode', 'sync') not in ('sync', 'async'):
         raise ValueError('planning_mode must be sync or async')
     NeighborPruning(**options['neighbor_pruning'])
+    if options.get('execution_mode', 'staged') not in ('staged', 'intercept_place'):
+        raise ValueError('execution_mode must be staged or intercept_place')
+    if options.get('execution_mode') == 'intercept_place':
+        for key in ('grasp_late_tolerance_s', 'placement_reserve_s', 'release_duration_s'):
+            if not math.isfinite(options[key]) or options[key] <= 0:
+                raise ValueError(f'Invalid {key}')
+        if config.task_duration-config.grasp_offset <= options['close_duration']+options['placement_reserve_s']:
+            raise ValueError('Reserve time for closing, lifting, transferring and releasing')
+    clearance_weight = options.get('intercept_clearance_weight', 0.)
+    if not math.isfinite(clearance_weight) or clearance_weight < 0.:
+        raise ValueError('intercept_clearance_weight must be nonnegative')
+    ratio = options.get('static_priority_collision_ratio', 3.)
+    if not math.isfinite(ratio) or ratio < 1.:
+        raise ValueError('static_priority_collision_ratio must be at least one')
     deadline = options.get('descent_deadline')
     if deadline is not None:
         if not isinstance(deadline, dict) or set(deadline) != {'urgency_gain', 'deadline_gain'}:
@@ -72,6 +88,13 @@ class GraspPlanner:
         self.states = {}
         self.options = dict(options, planning_mode=options.get('planning_mode', 'sync'),
                             static_priority_order=list(config.static_priority_order))
+        self.requires_placement = options.get('execution_mode') == 'intercept_place'
+        self.placement_states = {}
+        self.placement_zones = (layout.get('placement_zones') or build_placement_zones(
+            {name: data['base_pose'] for name, data in workspaces.items()})) if self.requires_placement else {}
+        self.static_wait_avoidance = bool(config.static_priority_order and options.get('static_wait_avoidance', True))
+        self.options['static_wait_avoidance'] = self.static_wait_avoidance
+        self.wait_goals = {}
         self.last_observation_wall = None
         self.observation_dt = 1/hz
         self.command_keys = {}
@@ -94,12 +117,18 @@ class GraspPlanner:
             model = SerialArm(data['axes'], data['points'], data['home'], data['q_ref'],
                               Limits(**data['joint_limits']))
             self.models[name] = model
+            if self.static_wait_avoidance:
+                goal = model.home.copy()
+                goal[:3, 3] = (np.array(data['base_pose']) @ np.array([.20, -.35, .38, 1.]))[:3]
+                model.ik(goal, model.q_ref)
+                self.wait_goals[name] = goal
             initial = (initial_states or {}).get(name, {})
             self.states[name] = (np.array(initial.get('q', model.q_ref), float),
                                  np.array(initial.get('dq', np.zeros(6)), float))
             self.stats['agent_'+name] = defaultdict(list)
         from .native import NativeFleet
-        self.fleet = NativeFleet(self.models, workspaces, layout['belts'], options, 1/hz, object_count)
+        obstacles = list(layout['belts']) + list(self.placement_zones.values())
+        self.fleet = NativeFleet(self.models, workspaces, obstacles, self.options, 1/hz, object_count)
         self.options['rotation_weight'] = self.fleet.effective_cost_options['pose_weight'][0]
         self.options['wta_trust'] = self.fleet.effective_cost_options['wta_trust']
         self.options['safety_margin'] = self.fleet.effective_cost_options['safety_margin']
@@ -112,6 +141,8 @@ class GraspPlanner:
         self.requests.pop(task_id, None)
         self.selected_grasps.pop(task_id, None)
         self.lift_goals.pop(task_id, None)
+        if hasattr(self, 'placement_states'):
+            self.placement_states.pop(task_id, None)
 
     def update(self, assignments, revision, now):
         rejected = []
@@ -128,7 +159,7 @@ class GraspPlanner:
                 continue
             options = grasp_candidates(item, self.models[name], self.states[name][0],
                                        self.options['approach_height'], self.options['lift_height'],
-                                       self.fleet.target_spheres)
+                                       self.fleet.target_spheres, direct=self.requires_placement)
             if not options:
                 rejected.append(dict(task_id=task_id, reason='IK_UNREACHABLE'))
                 self.failed_pairs[item['object_id'], name] = now+self.retry_delay
@@ -187,6 +218,45 @@ class GraspPlanner:
         position, rotation = errors(self.poses[robot_id], goal)
         return position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']
 
+    def _latest_close(self, task):
+        if getattr(self, 'requires_placement', False):
+            return min(task.grasp_time+self.options['grasp_late_tolerance_s'],
+                       task.finish_time-self.options['close_duration']-self.options['placement_reserve_s'])
+        return task.finish_time-self.options['close_duration']-self.observation_dt
+
+    def after_grasp(self, task, observation, now):
+        state = self.placement_states.get(task.task_id)
+        if state is None:
+            return None
+        if observation is None:
+            task.failure_reason = 'CARRIED_OBJECT_LOST'
+            return False
+        if state.phase == 'lift':
+            width = self._actual_width(task.robot_id)
+            state.lifted |= (.046 <= width <= .056 and
+                             observation.pose.position[2]-state.baseline_z >= min(.03, .4*self.options['lift_height']))
+            if state.lifted:
+                self.physical_lift_candidates.add(task.task_id)
+            if self._pose_reached(task.robot_id, state.lift_goal):
+                if not state.lifted:
+                    task.failure_reason = 'OBJECT_NOT_LIFTED'
+                    return False
+                state.phase = 'transfer'
+        elif state.phase == 'transfer':
+            if self._pose_reached(task.robot_id, state.release_goal):
+                if (observation.pose.position[2] < self.placement_zones[task.robot_id]['surface_z_m']+.035
+                        or np.linalg.norm(observation.pose.position[:2]-state.release_goal[:2,3]) > .05
+                        or not .046 <= self._actual_width(task.robot_id) <= .056):
+                    task.failure_reason = 'OBJECT_LOST_DURING_TRANSFER'
+                    return False
+                state.phase = 'release'
+        elif state.release_started_at is not None:
+            elapsed = now-state.release_started_at
+            if (elapsed >= self.options['release_duration_s'] and self._actual_width(task.robot_id) >= .08
+                    and on_platform(observation, self.placement_zones[task.robot_id], state.release_goal[:3,3])):
+                return True
+        return None
+
     def at_grasp(self, task, observation):
         now = observation.pose.time
         goal = self._tracked_goal(self.requests[task.task_id], observation.pose)
@@ -198,14 +268,49 @@ class GraspPlanner:
 
         # Keep tracking while the observed object is reachable and the existing
         # reservation still has time for closing and at least one lift step.
-        latest_close = task.finish_time - self.options['close_duration'] - self.observation_dt
+        latest_close = self._latest_close(task)
         if now > latest_close + 1e-6:
             return False
-        if now >= latest_close - 1e-6 and not (task.approach_reached and reached):
+        if now >= latest_close - 1e-6 and not ((getattr(self, 'requires_placement', False) or task.approach_reached) and reached):
             return False
         return None
 
+    def _intercept_target(self, task, now):
+        item = self.requests[task.task_id]
+        observed = self.observed_objects.get(task.object_id)
+        goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
+        phase = 'intercept'
+        if task.grasp_confirmed:
+            state = self.placement_states.get(task.task_id)
+            if state is None:
+                lift = self._tracked_goal(item, observed)
+                lift[2, 3] += self.options['lift_height']
+                zone = self.placement_zones[task.robot_id]
+                drop = release_goal(self.models[task.robot_id], zone, self.observed_objects, task.object_id)
+                if drop is None:
+                    task.failure_reason = 'NO_AVAILABLE_PLACEMENT_SLOT'
+                    drop = lift.copy()
+                state = PlacementState(lift, drop, float(observed.position[2]) if observed else float(goal[2,3]-.005))
+                self.placement_states[task.task_id] = state
+            phase = state.phase
+            goal = state.lift_goal if phase == 'lift' else state.release_goal
+        elif task.close_started_at is not None:
+            phase = 'close'
+            goal = self._tracked_goal(item, observed)
+        elif now >= task.grasp_time-1e-6 and now <= self._latest_close(task)+1e-6:
+            current_goal = self._tracked_goal(item, observed)
+            if self._pose_reached(task.robot_id, current_goal):
+                phase, goal = 'close', current_goal
+        position, rotation = errors(self.poses[task.robot_id], goal)
+        return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
+                    task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
+                    width_m=.045 if phase in ('close', 'lift', 'transfer') else .09,
+                    grasp_time_remaining_s=task.grasp_time-now,
+                    latest_close_remaining_s=self._latest_close(task)-now, priority_role='task')
+
     def _target(self, task, now):
+        if getattr(self, 'requires_placement', False):
+            return self._intercept_target(task, now)
         item = self.requests[task.task_id]
         observed = self.observed_objects.get(task.object_id)
         goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
@@ -286,7 +391,18 @@ class GraspPlanner:
                 task.grasp_checked = True
                 result.events.append(dict(event=task.failure_reason, task_id=task.task_id, time=frame.time))
                 continue
-            commands[task.robot_id] = self._target(task, frame.time)
+            command = self._target(task, frame.time)
+            if task.failure_reason is None:
+                commands[task.robot_id] = command
+        if getattr(self, 'static_wait_avoidance', False) and commands:
+            for name, goal in self.wait_goals.items():
+                if name in commands:
+                    commands[name]['priority_role'] = 'task'
+                    continue
+                position, rotation = errors(self.poses[name], goal)
+                commands[name] = dict(goal=goal, phase='avoid', position_error_m=position,
+                                      rotation_error_rad=rotation, task_id='standby_'+name, object_id=None,
+                                      revision=0, width_m=.09, priority_role='yield')
         keys = {name: (command['task_id'], command['revision'], command['phase'])
                 for name, command in commands.items()}
         for name in list(self.moving):
@@ -304,6 +420,9 @@ class GraspPlanner:
                        revision=command['revision'], object_id=command['object_id'], phase=command['phase'],
                        target_world=command['goal'].tolist(), tcp_world_m=self.poses[name][:3, 3].tolist(),
                        position_error_m=command['position_error_m'], rotation_error_rad=command['rotation_error_rad'])
+            row['priority_role'] = command.get('priority_role', 'task')
+            if getattr(self, 'static_wait_avoidance', False):
+                row['collision_priority_score'] = self.options.get('static_priority_collision_ratio', 3.) if row['priority_role']=='yield' else 1.
             observed = self.observed_objects.get(command['object_id'])
             if observed is not None:
                 row.update(object_world_m=observed.position.tolist(), object_z_m=float(observed.position[2]))
@@ -338,8 +457,13 @@ class GraspPlanner:
                     arm.set_width(command['width_m'])
                 self.moving.add(name)
                 self.applied_widths[name] = command['width_m']
-                task = active[command['task_id']]
-                if command['phase'] == 'close' and task.close_started_at is None:
+                task = active.get(command['task_id'])
+                if task is not None and command['phase'] == 'release':
+                    state = self.placement_states[task.task_id]
+                    if state.release_started_at is None:
+                        state.release_started_at = frame.time
+                        result.events.append(dict(event='PLACEMENT_RELEASE_STARTED', task_id=task.task_id, time=frame.time))
+                if task is not None and command['phase'] == 'close' and task.close_started_at is None:
                     task.close_started_at = frame.time
                     result.events.append(dict(event='GRIPPER_CLOSING_STARTED', task_id=task.task_id, time=frame.time))
                 row.update(status='COMMAND', q_rad=q.tolist(), dq_rad_s=dq.tolist(),
@@ -376,10 +500,12 @@ class GraspPlanner:
             writer.writerows(timing_rows(self.stats, context))
         return dict(config=self.options, backend='curobo.ParallelMPPI', control_steps=len(self.records),
                     commands=sum(row['status']=='COMMAND' for row in self.records),
+                    task_commands=sum(row['status']=='COMMAND' and row.get('priority_role')!='yield' for row in self.records),
+                    yielding_commands=sum(row['status']=='COMMAND' and row.get('priority_role')=='yield' for row in self.records),
                     holds=sum(row['status']=='HOLD_INFEASIBLE' for row in self.records),
                     pending=sum(row['status']=='PENDING' for row in self.records),
                     async_solves=self.fleet.async_counts if self.options['planning_mode']=='async' else None,
                     physical_lift_candidates=len(self.physical_lift_candidates),
                     constraint_failures=dict(Counter(reason for row in self.records
                                                      for reason in row.get('constraint_failures', []))),
-                    physical_execution=self.scene is not None and any(row['status']=='COMMAND' for row in self.records))
+                    physical_execution=self.scene is not None and any(row['status']=='COMMAND' and row.get('priority_role')!='yield' for row in self.records))

@@ -251,6 +251,33 @@ class HandoffAndCoordinatorTests(unittest.TestCase):
         self.assertAlmostEqual(first.reserved_until, first.finish_time)
         self.assertGreaterEqual(second.start_time, first.finish_time+config.planning_lead-1e-6)
 
+    def test_placement_owns_task_until_physical_completion(self):
+        class Planner:
+            requires_placement = True
+            def observe(self, frame): pass
+            def available(self, pair, now): return True
+            def update(self, assignments, revision, now): return []
+            def at_grasp(self, task, observed): return True
+            def after_grasp(self, task, observed, now):
+                return True if now >= task.grasp_time+.5-1e-6 else None
+            def cancel(self, task_id): pass
+            def control(self, frame, active, result): pass
+        config = replace(PipelineConfig(), static_priority_order=('left','right'), grasp_offset=.2)
+        coordinator = AssignmentCoordinator({'left':WORKSPACE,'right':WORKSPACE},
+            ['object_0','object_1'],50.,config,planner=Planner())
+        for i in range(66):
+            coordinator.step(frame(i,2))
+        task = next(iter(coordinator.active.values()))
+        self.assertTrue(task.grasp_confirmed)
+        self.assertFalse(task.placement_confirmed)
+        self.assertNotIn(task.object_id, coordinator.picked)
+        for i in range(66,91):
+            coordinator.step(frame(i,2))
+        self.assertTrue(task.placement_confirmed)
+        self.assertIn(task.object_id, coordinator.picked)
+        self.assertNotIn(task.task_id, coordinator.active)
+        self.assertAlmostEqual(task.reserved_until, task.finish_time+config.post_task_wait)
+
     def test_future_input_changes_cannot_modify_an_already_issued_packet(self):
         a,b = self.coordinator(),self.coordinator()
         first_a = first_b = None

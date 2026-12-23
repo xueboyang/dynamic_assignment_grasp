@@ -167,6 +167,7 @@ class Task:
     failure_reason: str | None = None
     approach_reached: bool = False
     close_started_at: float | None = None
+    placement_confirmed: bool = False
 
 
 @dataclass

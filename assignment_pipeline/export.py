@@ -79,9 +79,9 @@ class ResultRecorder:
         schedule = [dict(task_id=task.task_id,robot_id=task.robot_id,object_id=task.object_id,
             start_time=task.start_time,grasp_time=task.grasp_time,finish_time=task.finish_time,
             reserved_until=task.reserved_until,status=task.status,grasp_confirmed_in_replay=task.grasp_confirmed,
-            failure_reason=task.failure_reason) for task in coordinator.history]
+            placement_confirmed=task.placement_confirmed, failure_reason=task.failure_reason) for task in coordinator.history]
         self.csv(directory/'schedule.csv',schedule,['task_id','robot_id','object_id','start_time','grasp_time',
-            'finish_time','reserved_until','status','grasp_confirmed_in_replay','failure_reason'])
+            'finish_time','reserved_until','status','grasp_confirmed_in_replay','placement_confirmed','failure_reason'])
         self.csv(directory/'reachable_windows.csv',self.windows,['observed_at','robot_id','object_id','component',
             'earliest_grasp_time','latest_grasp_time','feasibility'])
         self.csv(directory/'timings.csv',self.timings,['time','step_ms','prediction_window_ms','vns_ms','tcp_generation_ms','trajectory_ms','reasons',
@@ -102,6 +102,8 @@ class ResultRecorder:
             sample_hz=coordinator.hz,rls_effective_interval_s=coordinator.config.rls_update_interval or 1/coordinator.hz,
             forecast_updates=coordinator.update_count,vns_solves=coordinator.solve_count,
             object_count=len(coordinator.object_ids),logical_grasp_count=len(coordinator.picked),
+            geometric_grasp_count=sum(event['event']=='GEOMETRIC_GRASP_CONFIRMED_IN_REPLAY' for event in self.events),
+            physical_placement_count=sum(task.placement_confirmed for task in coordinator.history),
             started_tasks=len(schedule),planning_revisions=len(self.packets),selected_target_records=len(assignments),
             tcp_candidate_records=len(candidates),last_finish_time=max((task.finish_time for task in coordinator.history),default=0.),
             unpicked_objects=sorted(coordinator.object_ids-coordinator.picked),

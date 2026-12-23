@@ -6,6 +6,7 @@ import numpy as np
 from assignment_pipeline.types import ObjectObservation, StepResult
 from dynamic_grasp_toolkit import Pose
 from mr_storm.controller import GraspPlanner
+from mr_storm.pick_place import PlacementState, on_platform
 
 
 def _planner():
@@ -96,6 +97,21 @@ class DeadlineCostTest(unittest.TestCase):
         cost.set_remaining_time(None)
         self.assertIs(cost.apply(raw), raw)
 
+    def test_intercept_clearance_decreases_until_grasp_time(self):
+        import torch
+        from curobo.types.base import TensorDeviceType
+        from mr_storm.deadline_cost import DescentTimeWeights
+        cost = DescentTimeWeights(TensorDeviceType(device=torch.device('cpu')),
+                                  [.01,.1,.1,.1], .2, 2., 4.)
+        cost.set_remaining_time(.25, .1, 3000.)
+        zero = torch.zeros((2,4))
+        scores = cost.apply(zero, zero, torch.zeros((1,1)))
+        self.assertGreater(float(scores[0,1]), float(scores[0,2]))
+        self.assertEqual(float(scores[0,3]),0.)
+        self.assertEqual(float(scores[0,0]),0.)
+        cost.set_remaining_time(None)
+        self.assertIs(cost.apply(zero), zero)
+
     def test_descent_command_reports_both_deadlines(self):
         planner = _planner()
         planner.options['descent_deadline'] = dict(urgency_gain=2., deadline_gain=4.)
@@ -107,6 +123,70 @@ class DeadlineCostTest(unittest.TestCase):
         command = planner._target(_task(), 3.2)
         self.assertLess(command['grasp_time_remaining_s'], 0.)
         self.assertGreater(command['latest_close_remaining_s'], 0.)
+
+
+class InterceptPlaceTest(unittest.TestCase):
+    def _intercept(self):
+        planner = _planner()
+        planner.requires_placement = True
+        planner.placement_states = {}
+        planner.options.update(grasp_late_tolerance_s=.4, placement_reserve_s=3., release_duration_s=.4)
+        planner.placement_zones = {'left': dict(center=[.18,.38,.05], size=[.22,.32,.10],
+                                               slots=[[.18,.38,.22]], surface_z_m=.1)}
+        planner.models = {'left': SimpleNamespace(home=np.eye(4), q_ref=np.zeros(6), ik=lambda *_: np.zeros(6))}
+        task = _task()
+        task.finish_time = 7.
+        return planner, task
+
+    def test_intercept_keeps_one_predicted_goal_until_closure(self):
+        planner, task = self._intercept()
+        task.approach_reached = False
+        planner.observed_objects = {'box': Pose(2., [0., -.06, 0.], [1.,0.,0.,0.])}
+        early = planner._target(task, 2.)
+        self.assertEqual(early['phase'], 'intercept')
+        np.testing.assert_allclose(early['goal'], np.eye(4))
+        planner.observed_objects = {'box': Pose(2.9, [0., -.006, 0.], [1.,0.,0.,0.])}
+        late = planner._target(task, 2.9)
+        self.assertEqual(late['phase'], 'intercept')
+        np.testing.assert_allclose(late['goal'], early['goal'])
+        planner.observed_objects = {'box': Pose(3., [0., 0., 0.], [1.,0.,0.,0.])}
+        self.assertEqual(planner._target(task, 3.)['phase'], 'close')
+
+    def test_transfer_requires_physical_lift_and_release_requires_settled_object(self):
+        planner, task = self._intercept()
+        planner.scene = None
+        task.grasp_confirmed = True
+        planner.observed_objects = {'box': Pose(3.2, [0.,0.,.205], [1.,0.,0.,0.])}
+        command = planner._target(task, 3.2)
+        self.assertEqual(command['phase'], 'lift')
+        state = planner.placement_states[task.task_id]
+        planner.poses['left'] = state.lift_goal.copy()
+        planner.applied_widths['left'] = .05
+        lifted = ObjectObservation(Pose(3.5,[0.,0.,.305],[1.,0.,0.,0.]), (0.,0.,0.))
+        self.assertIsNone(planner.after_grasp(task, lifted, 3.5))
+        self.assertEqual(planner._target(task, 3.5)['phase'], 'transfer')
+        planner.poses['left'] = state.release_goal.copy()
+        carried = ObjectObservation(Pose(4.,[.18,.38,.215],[1.,0.,0.,0.]), (0.,0.,0.))
+        self.assertIsNone(planner.after_grasp(task, carried, 4.))
+        self.assertEqual(planner._target(task, 4.)['width_m'], .09)
+        state.release_started_at = 4.
+        planner.applied_widths['left'] = .09
+        settled = ObjectObservation(Pose(4.5,[.18,.38,.125],[1.,0.,0.,0.]), (0.,0.,0.))
+        self.assertFalse(on_platform(carried, planner.placement_zones['left'], [.18,.38,.22]))
+        self.assertTrue(planner.after_grasp(task, settled, 4.5))
+
+    def test_static_waiting_arm_gets_avoidance_command(self):
+        planner, task = self._intercept()
+        planner.scene = None
+        planner.fleet = _Fleet()
+        planner.static_wait_avoidance = True
+        planner.wait_goals = {'left': np.eye(4), 'right': np.eye(4)}
+        planner.poses['right'] = np.eye(4)
+        planner.states['right'] = (np.zeros(6), np.zeros(6))
+        planner.control(SimpleNamespace(time=2., objects={}, frame=0), {'task':task}, StepResult(2.))
+        self.assertEqual(len(planner.records), 2)
+        self.assertEqual([row['phase'] for row in planner.records], ['intercept', 'avoid'])
+        self.assertEqual([row['priority_role'] for row in planner.records], ['task','yield'])
 
 
 class GraspControlTest(unittest.TestCase):

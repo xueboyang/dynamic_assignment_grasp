@@ -113,10 +113,25 @@ class AssignmentCoordinator:
                     task.grasp_checked = True
                     task.grasp_confirmed = confirmed
                     if confirmed:
-                        self.picked.add(task.object_id)
+                        if not getattr(self.planner, 'requires_placement', False):
+                            self.picked.add(task.object_id)
                         result.events.append(dict(event='GEOMETRIC_GRASP_CONFIRMED_IN_REPLAY',task_id=task_id,time=now))
                     else:
                         task.failure_reason = 'TCP_MISSED_INTERCEPTION'
+
+            if (task.failure_reason is None and task.grasp_confirmed
+                    and getattr(self.planner, 'requires_placement', False)):
+                placed = self.planner.after_grasp(task, frame.objects.get(task.object_id), now)
+                if placed is True:
+                    task.placement_confirmed = True
+                    self.picked.add(task.object_id)
+                    task.finish_time = now
+                    task.reserved_until = now+self.config.post_task_wait
+                    self.ready[task.robot_id] = task.reserved_until
+                    result.events.append(dict(event='PHYSICAL_PLACEMENT_CONFIRMED', task_id=task_id,
+                                              robot_id=task.robot_id, object_id=task.object_id, time=now))
+                elif placed is False or now+EPS >= task.finish_time:
+                    task.failure_reason = task.failure_reason or 'PLACEMENT_NOT_COMPLETED'
 
             if task.failure_reason is None and now+EPS >= task.finish_time and not task.grasp_confirmed:
                 task.failure_reason = 'TCP_MISSED_INTERCEPTION'

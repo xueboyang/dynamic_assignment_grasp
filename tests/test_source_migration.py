@@ -116,6 +116,38 @@ class SourceMigrationTests(unittest.TestCase):
             planner.close()
 
     @unittest.skipUnless(os.environ.get('MRSTORM_NATIVE_TEST') == '1', 'Enable with MRSTORM_NATIVE_TEST=1')
+    def test_native_static_intercept_and_yield(self):
+        from assignment_pipeline.types import ObjectObservation
+        from dynamic_grasp_toolkit import Pose
+        data = json.loads((ROOT/'conveyor_scene/demo_calibration.json').read_text(encoding='utf-8'))
+        settings = json.loads((ROOT/'config.mrstorm_intercept_place_static.json').read_text(encoding='utf-8'))
+        options = settings.pop('mr_storm')
+        cfg = PipelineConfig.from_dict(settings)
+        planner = GraspPlanner(data['robots'], data['layout'], cfg, options, None, 30., 2)
+        name = 'left'
+        target = planner.models[name].fk(planner.states[name][0])
+        target[2,3] -= .03
+        object_pose = Pose(0., [.5,-.7,.205], [1.,0.,0.,0.])
+        planner.requests['intercept'] = dict(
+            selected_target=dict(tcp_transform=target, object_position_m=object_pose.position,
+                                 object_quaternion_wxyz=[1.,0.,0.,0.]), trajectory_revision=1)
+        task = SimpleNamespace(grasp_time=2.2, finish_time=7., robot_id=name, task_id='intercept',
+                               object_id='box', failure_reason=None, grasp_checked=False,
+                               approach_reached=False, grasp_confirmed=False, close_started_at=None)
+        frame = ObservationFrame(0, 0., 0., {'box': ObjectObservation(object_pose, (0.,0.,0.))})
+        try:
+            planner.observe(frame)
+            planner.control(frame, {'intercept':task}, StepResult(0.))
+            self.assertEqual([row['phase'] for row in planner.records], ['intercept','avoid'])
+            self.assertEqual([row['priority_role'] for row in planner.records], ['task','yield'])
+            self.assertEqual(planner.fleet.priority_errors, [(1.,0.),(3.,0.)])
+            self.assertTrue(planner.records[0]['descent_deadline']['early_clearance_enabled'])
+            self.assertEqual(planner.fleet.effective_cost_options['wta_trust'], 1.)
+            self.assertEqual(planner.records[1]['peer_plan_frames'][0], 0)
+        finally:
+            planner.close()
+
+    @unittest.skipUnless(os.environ.get('MRSTORM_NATIVE_TEST') == '1', 'Enable with MRSTORM_NATIVE_TEST=1')
     def test_native_control(self):
         data = json.loads((ROOT/'conveyor_scene/demo_calibration.json').read_text(encoding='utf-8'))
         cfg, options = configuration()

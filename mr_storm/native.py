@@ -63,17 +63,17 @@ class DeadlinePoseCost(PoseCost):
         self.time_weights = DescentTimeWeights(self.tensor_args, traj_dt, descent_duration,
                                               urgency_gain, deadline_gain)
 
-    def set_remaining_time(self, remaining_s):
-        return self.time_weights.set_remaining_time(remaining_s)
+    def set_remaining_time(self, remaining_s, clearance_m=0., clearance_weight=0.):
+        return self.time_weights.set_remaining_time(remaining_s, clearance_m, clearance_weight)
 
     def forward(self, ee_pos_batch, ee_rot_batch, goal, link_name=None):
         cost = super().forward(ee_pos_batch, ee_rot_batch, goal, link_name)
-        return self.time_weights.apply(cost)
+        return self.time_weights.apply(cost, ee_pos_batch[..., 2], goal.goal_pose.position[..., 2].reshape(-1, 1))
 
     def forward_out_distance(self, ee_pos_batch, ee_rot_batch, goal, link_name=None):
         cost, rotation, position = super().forward_out_distance(
             ee_pos_batch, ee_rot_batch, goal, link_name)
-        return self.time_weights.apply(cost), rotation, position
+        return self.time_weights.apply(cost, ee_pos_batch[..., 2], goal.goal_pose.position[..., 2].reshape(-1, 1)), rotation, position
 
 
 class NativeFleet:
@@ -87,6 +87,11 @@ class NativeFleet:
         self.previous = {}
         self.reported_failures = {}
         self.mode = options.get('planning_mode', 'sync')
+        self.static_avoidance = bool(options.get('static_priority_order') and options.get('static_wait_avoidance', True))
+        self.static_priority_ratio = options.get('static_priority_collision_ratio', 3.)
+        self.intercept_clearance_m = options.get('approach_height', 0.)
+        self.intercept_clearance_weight = options.get('intercept_clearance_weight', 0.)
+        self.priority_errors = None
         self.board_lock = Lock()
         self.board = [None] * len(self.names)
         self.errors = [None] * len(self.names)
@@ -118,13 +123,17 @@ class NativeFleet:
             particle['cost']['pose_cfg']['weight'][0] = float(options['rotation_weight'])
         if 'wta_trust' in options:
             dynamic['wta_trust'] = float(options['wta_trust'])
+        if self.static_avoidance:
+            dynamic['wta_trust'] = 1.0
         if 'safety_margin' in options:
             dynamic['safety_margin'] = float(options['safety_margin'])
         self.effective_cost_options = dict(pose_weight=list(particle['cost']['pose_cfg']['weight']),
                                            wta_trust=dynamic['wta_trust'],
                                            safety_margin=dynamic['safety_margin'],
                                            prior_rule=dynamic['prior_rule'],
-                                           neighbor_pruning=dynamic['neighbor_pruning'])
+                                           neighbor_pruning=dynamic['neighbor_pruning'],
+                                           static_wait_avoidance=self.static_avoidance,
+                                           static_priority_collision_ratio=self.static_priority_ratio if self.static_avoidance else None)
         print(json.dumps(dict(event='MRSTORM_COST_CONFIG', **self.effective_cost_options)), flush=True)
         self.neighbors = [[j for j in range(count) if j != i] for i in range(count)]
         for i, name in enumerate(self.names):
@@ -245,6 +254,8 @@ class NativeFleet:
     def _solve(self, i, name, frame, state, target, measured, stats, timing=None):
         meta = dict(tphysics=frame.time, w_step=frame.frame)
         board, errors, versions = self._boards()
+        if self.priority_errors is not None:
+            errors = self.priority_errors
         planner = self.planners[name]
         started = perf_counter()
         planner.solver.update_world(collision_world(self.bases[name], self.belts, frame,
@@ -257,8 +268,10 @@ class NativeFleet:
         goal = Pose.from_list(pose_list(target['goal']), planner.solver.tensor_args)
         deadline_metadata = {}
         if name in self.deadline_costs:
-            remaining = target['grasp_time_remaining_s'] if target['phase'] == 'descend' else None
-            details = self.deadline_costs[name].set_remaining_time(remaining)
+            remaining = target['grasp_time_remaining_s'] if target['phase'] in ('descend', 'intercept') else None
+            details = self.deadline_costs[name].set_remaining_time(
+                remaining, self.intercept_clearance_m if target['phase']=='intercept' else 0.,
+                self.intercept_clearance_weight)
             if details is not None:
                 deadline_metadata['descent_deadline'] = dict(
                     grasp_time_remaining_s=remaining, **details)
@@ -400,6 +413,8 @@ class NativeFleet:
             self.board = [None] * len(self.names)
             self._record_contacts(frame, measured, stats)
             return {}
+        if self.static_avoidance:
+            self.priority_errors = [(self.static_priority_ratio if commands.get(name, {}).get('priority_role') == 'yield' else 1., 0.) for name in self.names]
         initial = any(plan is None for plan in self.board)
         measured = {}
         for i, name in enumerate(self.names):
@@ -411,13 +426,20 @@ class NativeFleet:
             timing = SystemPlanningFrame(frame.frame, active, device='cuda:0',
                                          cuda_events=self.profiling.get('cuda_events', True))
         outputs = {}
-        for i, name in enumerate(self.names):
+        order = list(enumerate(self.names))
+        if self.static_avoidance:
+            order.sort(key=lambda pair: commands.get(pair[1], {}).get('priority_role') == 'yield')
+        for i, name in order:
             if name not in commands:
                 continue
             if name not in measured:
                 measured[name] = self._prepare(i, name, states[name], commands[name], frame)
             outputs[name] = self._solve(i, name, frame, states[name], commands[name], measured[name], stats, timing)
             outputs[name].update(source_frame=frame.frame, source_time_s=frame.time)
+            if self.static_avoidance:
+                # Publish the freshly optimized high-priority trajectory before
+                # a yielding arm evaluates its own rollout.
+                self._prepare(i, name, states[name], commands[name], frame)
         self._record_contacts(frame, [measured[name] for name in self.names], stats)
         if timing is not None:
             stats['system_stats']['planning_round_timing'].append(

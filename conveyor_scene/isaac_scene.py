@@ -12,7 +12,7 @@ from . import UR5_ASSET
 from .kinematics import SerialArm, transform
 from .kinematics import Limits
 from .placement import BOX_SIZE
-from .layout import build_layout, place_objects
+from .layout import build_layout, place_objects, build_placement_zones
 
 ARM_NAMES = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
              'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
@@ -204,8 +204,10 @@ class ArmUnit:
 class Scene:
     """Configurable UR5 columns with parallel conveyors between them."""
     def __init__(self, asset=None, belt_speed=0.06, max_velocity=2., max_acceleration=5.,
-                 max_jerk=35., seed=None, n_robots=2, n_belts=None, n_objects=None, *, layout_variant='standard'):
+                 max_jerk=35., seed=None, n_robots=2, n_belts=None, n_objects=None, *, layout_variant='standard', placement_enabled=False):
         self.layout = build_layout(n_robots, n_belts, variant=layout_variant)
+        if placement_enabled:
+            self.layout.placement_zones = build_placement_zones(self.layout.robots)
         self.n_robots, self.n_belts = self.layout.n_robots, self.layout.n_belts
         self.seed = int(np.random.SeedSequence().entropy) if seed is None else seed
         self.initial_object_positions, memberships, self.preparation_zones = place_objects(self.layout, n_objects, self.seed)
@@ -236,6 +238,10 @@ class Scene:
             surface.CreateSurfaceVelocityAttr(Gf.Vec3f(0., belt_speed, 0.))
             self.surfaces.append(surface)
         self.surface = self.surfaces[0]  # Legacy single-belt adapter.
+        for name, zone in self.layout.placement_zones.items():
+            rigid_box(stage, '/World/placement_'+name,
+                      transform(np.eye(3), zone['center']), zone['size'],
+                      kinematic=True, color=(.18, .32, .22))
         self.objects = {}
         colors = [(0.85, 0.35, 0.07), (0.1, 0.7, 0.3), (0.1, 0.4, 0.9), (0.7, 0.2, 0.7)]
         for i in range(len(self.initial_object_positions)):

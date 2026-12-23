@@ -203,10 +203,14 @@ def run_scene(scene, app, output, args, config):
         write_csv(output/'prediction_errors.csv',audit.rows,fields=error_fields)
         summary['result_export_ms'] = (perf_counter()-export_start)*1000
         if planner is not None:
-            executed = summary['mr_storm']['commands'] > 0
+            executed = summary['mr_storm'].get('task_commands', summary['mr_storm']['commands']) > 0
             metadata['robot_task_trajectories_executed'] = executed
             write_json(output/'live_scene_config.json', metadata)
-            summary.update(scope='Closed-loop MR-STORM in PhysX, logical grasp requires measured TCP proximity',
+            if (args.planner_options or {}).get('execution_mode') == 'intercept_place':
+                metadata['physical_placement_count'] = summary['physical_placement_count']
+                metadata['physical_lift_candidates'] = summary['mr_storm']['physical_lift_candidates']
+                write_json(output/'live_scene_config.json', metadata)
+            summary.update(scope='Closed-loop MR-STORM in PhysX with measured task execution',
                            physical_robot_task_execution=executed, test_mode='LIVE_PHYSICS_MR_STORM')
         write_json(output/'summary.json',summary)
         return summary
@@ -304,7 +308,8 @@ def main():
             if scene is not None:
                 scene.world.stop(); World.clear_instance(); create_new_stage()
             print(f'BUILDING_LIVE_SCENE robots={count}',flush=True)
-            scene = Scene(asset=args.robot_usd,seed=args.seed,n_robots=count)
+            scene = Scene(asset=args.robot_usd, seed=args.seed, n_robots=count,
+                          placement_enabled=(args.planner_options or {}).get('execution_mode') == 'intercept_place')
             summary = run_scene(scene,app,output/f'robots_{count}',args,config)
             row = dict(robots=count,objects=summary['object_count'],belts=summary['metadata']['n_belts'],
                 observation_hz=summary['sample_hz'],observe_every_steps=args.observe_every_steps,

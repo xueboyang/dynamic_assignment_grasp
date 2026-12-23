@@ -1,5 +1,5 @@
 """SDK-independent scene geometry; planning policies do not live here."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import numpy as np
 from .placement import BELT_CENTER, BELT_SIZE, PREPARATION_BOUNDS_XY, sample_object_positions
 
@@ -19,13 +19,28 @@ class SceneLayout:
     target_region: tuple
     variant: str = 'standard'
     row_spacing: float = 1.2
+    placement_zones: dict = field(default_factory=dict)
 
     def describe(self):
         return dict(n_robots=self.n_robots, n_belts=self.n_belts, columns=list(self.columns),
             variant=self.variant, row_spacing_m=self.row_spacing,
             robots={name: {'base_pose': pose.tolist()} for name, pose in self.robots.items()},
             belts=[dict(index=i, center=c.tolist(), size=s.tolist()) for i, (c, s) in enumerate(self.belts)],
-            station_y=self.station_y.tolist(), target_region=[v.tolist() for v in self.target_region])
+            station_y=self.station_y.tolist(), target_region=[v.tolist() for v in self.target_region],
+            placement_zones=self.placement_zones)
+
+
+def build_placement_zones(robots):
+    """A passive receiving platform on the robot side of the conveyor."""
+    zones = {}
+    for name, base in robots.items():
+        base = np.asarray(base)
+        center = (base @ np.array([.18, .38, .05, 1.]))[:3]
+        slots = [(base @ np.array([.18, .38+offset, .17, 1.]))[:3].tolist()
+                 for offset in (0., -.09, .09)]
+        zones[name] = dict(center=center.tolist(), size=[.22, .32, .10],
+                           slots=slots, surface_z_m=float(center[2]+.05))
+    return zones
 
 
 def build_layout(n_robots=2, n_belts=None, row_spacing=None, *, variant='standard'):
