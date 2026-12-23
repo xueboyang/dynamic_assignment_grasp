@@ -46,6 +46,7 @@ class PipelineConfig:
     grasp_height_offset: float = .005  # m，[0,+∞)；依物块、夹爪及TCP定义标定，不是接近距离。
     max_grasp_tilt: float = math.pi/2  # rad，[0,pi/2]；只允许TCP接近轴向下或水平。
     assume_upright: bool = False  # bool；True仅为缺失姿态时显式假设单位旋转。
+    static_priority_order: tuple[str, ...] = ()
     vns: VNSConfig = field(default_factory=VNSConfig)
 
     def __post_init__(self):
@@ -102,6 +103,8 @@ class PipelineConfig:
     @classmethod
     def from_dict(cls, values):
         values = dict(values)
+        if 'static_priority_order' in values:
+            values['static_priority_order'] = tuple(values['static_priority_order'])
         if 'vns' in values:
             values['vns'] = VNSConfig(**values['vns'])
         return cls(**values)

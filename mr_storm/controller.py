@@ -23,6 +23,8 @@ def errors(actual, goal):
 
 
 def validate(config, options, hz):
+    if config.static_priority_order and options.get('planning_mode', 'sync') != 'sync':
+        raise ValueError('Static priority experiments require synchronous planning')
     if options.get('planning_mode', 'sync') not in ('sync', 'async'):
         raise ValueError('planning_mode must be sync or async')
     NeighborPruning(**options['neighbor_pruning'])
@@ -60,7 +62,8 @@ class GraspPlanner:
             raise ValueError('MR-STORM multi-arm mode requires at least two UR5 arms')
         self.models = {}
         self.states = {}
-        self.options = dict(options, planning_mode=options.get('planning_mode', 'sync'))
+        self.options = dict(options, planning_mode=options.get('planning_mode', 'sync'),
+                            static_priority_order=list(config.static_priority_order))
         self.last_observation_wall = None
         self.observation_dt = 1/hz
         self.command_keys = {}

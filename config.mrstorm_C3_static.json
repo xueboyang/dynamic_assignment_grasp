@@ -1,0 +1,35 @@
+{
+  "prediction_horizon": 2.6,
+  "task_duration": 3.6,
+  "grasp_offset": 2.2,
+  "planning_lead": 0.2,
+  "mr_storm": {
+    "planning_mode": "sync",
+    "neighbor_pruning": {
+      "mode": "distance"
+    },
+    "iterations": 5,
+    "particles": 80,
+    "horizon": 20,
+    "lift_height": 0.1,
+    "approach_height": 0.1,
+    "descent_duration": 0.6,
+    "close_duration": 0.2,
+    "grasp_tolerance_m": 0.025,
+    "grasp_tolerance_rad": 0.2,
+    "profiling": {
+      "enabled": true,
+      "warmup_steps": 10,
+      "sample_every": 1,
+      "cuda_events": true,
+      "system_timing": true
+    },
+    "rotation_weight": 100.0,
+    "wta_trust": 0.0,
+    "safety_margin": 0.02
+  },
+  "static_priority_order": [
+    "left",
+    "right"
+  ]
+}

@@ -18,6 +18,11 @@ class AssignmentCoordinator:
         self.config.validate_sampling(sample_hz)
         self.workspaces, self.object_ids, self.hz = dict(workspaces),set(object_ids),sample_hz
         self.ready = {robot:0. for robot in workspaces}
+        self.priority_order = tuple(self.config.static_priority_order)
+        if self.priority_order and (len(self.priority_order) != len(workspaces)
+                                    or set(self.priority_order) != set(workspaces)):
+            raise ValueError('static_priority_order must list every robot exactly once')
+        self.priority_cursor = 0
         self.bank = PredictionBank(self.config,sample_hz)
         self.pool = TaskPool(self.config)
         self.solver = VnsSession(self.config.vns.seed)
@@ -47,6 +52,25 @@ class AssignmentCoordinator:
         busy = {task.object_id for task in self.active.values()}
         return self.object_ids-self.picked-busy
 
+    def _priority_windows(self, feasible, now):
+        """Only the next eligible arm in the fixed cyclic order may be dispatched."""
+        if not self.priority_order:
+            return feasible
+        if self.active:
+            return {}
+        order = self.priority_order[self.priority_cursor:] + self.priority_order[:self.priority_cursor]
+        # Keep the existing reservation until it starts or becomes infeasible.
+        reserved = next(iter(self.plan.values()), None)
+        if reserved is not None:
+            order = (reserved.robot_id,) + tuple(robot for robot in order if robot != reserved.robot_id)
+        for robot in order:
+            earliest = max(now+self.config.planning_lead, self.ready[robot])+self.config.grasp_offset
+            selected = {pair: spans for pair, spans in feasible.items()
+                        if pair[1] == robot and any(span.end+EPS >= earliest for span in spans)}
+            if selected:
+                return selected
+        return {}
+
     def _check_execution(self, frame, result):
         now = frame.time
         for task_id,task in list(self.plan.items()):
@@ -57,6 +81,8 @@ class AssignmentCoordinator:
                 reason = 'MISSED_START_TIME'
             elif task.object_id not in frame.objects or task.object_id in self.picked:
                 reason = 'MISSING_OR_ALREADY_PICKED'
+            elif self.priority_order and self.active:
+                reason = 'STATIC_PRIORITY_BUSY'
             elif self.ready[task.robot_id] > now+EPS or now+self.config.task_duration > self.config.deadline+EPS:
                 reason = 'ROBOT_BUSY_OR_DEADLINE'
             elif self.config.grasp_offset == 0 and not is_reachable(frame.objects[task.object_id].pose.position,self.workspaces[task.robot_id]):
@@ -70,6 +96,10 @@ class AssignmentCoordinator:
             self.history.append(task)
             self.ready[task.robot_id] = task.reserved_until
             result.events.append(dict(event='TASK_STARTED_IN_REPLAY',task_id=task_id,time=now))
+            if self.priority_order:
+                self.priority_cursor = (self.priority_order.index(task.robot_id)+1) % len(self.priority_order)
+                result.events.append(dict(event='STATIC_PRIORITY_GRANTED', task_id=task_id,
+                                          robot_id=task.robot_id, time=now))
         for task_id,task in list(self.active.items()):
             if (self.planner is not None and not task.grasp_checked
                     and task.object_id not in frame.objects):
@@ -109,6 +139,10 @@ class AssignmentCoordinator:
                 continue
 
             self.active.pop(task_id)
+            if self.priority_order:
+                self.external_rejection = True
+                result.events.append(dict(event='STATIC_PRIORITY_RELEASED', task_id=task_id,
+                                          robot_id=task.robot_id, time=now, status=task.status))
             if self.planner is not None:
                 self.planner.cancel(task_id)
             result.events.append(dict(event='TASK_INTERVAL_ENDED',task_id=task_id,time=now))
@@ -194,6 +228,7 @@ class AssignmentCoordinator:
                     self.plan.pop(task_id); self._cancel(task,'PREDICTED_WINDOW_INVALID'); invalid = True
                 else:
                     task.window = selected
+            feasible = self._priority_windows(feasible, now)
             self.pool.maintain(feasible,{task.object_id for task in self.plan.values()},now)
             result.window_maintenance_ms = (perf_counter()-stage_begin)*1000
             result.prediction_ms = (perf_counter()-began)*1000
@@ -204,6 +239,8 @@ class AssignmentCoordinator:
                 stage_begin = perf_counter()
                 proposals = solve_schedule(feasible,self.ready,now,self.hz,fixed_finish,self.solver,self.config)
                 result.solver_ms = (perf_counter()-stage_begin)*1000
+                if self.priority_order:
+                    proposals = proposals[:1]
                 self._reconcile(proposals,feasible,now)
                 self.solve_count += 1
                 self.pool.attempted_solve(feasible,{task.object_id for task in self.plan.values()},now)

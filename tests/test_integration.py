@@ -213,6 +213,44 @@ class HandoffAndCoordinatorTests(unittest.TestCase):
         self.assertTrue(successful.grasp_confirmed)
         self.assertAlmostEqual(coordinator.ready['right'],6.8)
 
+    def test_static_priority_serializes_tasks_and_replans_after_completion(self):
+        config = replace(PipelineConfig(), static_priority_order=('right', 'left'))
+        coordinator = self.coordinator(config)
+        grants, releases = [], []
+        for i in range(500):
+            result = coordinator.step(frame(i))
+            self.assertLessEqual(len(coordinator.active), 1)
+            self.assertLessEqual(len(coordinator.plan), 1)
+            self.assertFalse(coordinator.active and coordinator.plan)
+            grants.extend(e for e in result.events if e['event'] == 'STATIC_PRIORITY_GRANTED')
+            releases.extend(e for e in result.events if e['event'] == 'STATIC_PRIORITY_RELEASED')
+        self.assertGreaterEqual(len(grants), 2)
+        self.assertEqual([e['robot_id'] for e in grants[:2]], ['right', 'left'])
+        self.assertGreaterEqual(grants[1]['time'], releases[0]['time']+config.planning_lead-1e-6)
+        self.assertEqual(releases[0]['status'], 'FINISHED_IN_REPLAY')
+
+    def test_static_priority_releases_failed_attempt_to_next_arm(self):
+        class Planner:
+            def observe(self, frame): pass
+            def available(self, pair, now): return True
+            def update(self, assignments, revision, now): return []
+            def at_grasp(self, task, observed): return False
+            def cancel(self, task_id): pass
+            def control(self, frame, active, result): pass
+
+        config = replace(PipelineConfig(), static_priority_order=('left', 'right'),
+                         grasp_offset=.2)
+        coordinator = AssignmentCoordinator({'left':WORKSPACE,'right':WORKSPACE},
+            ['object_0','object_1'],50.,config,planner=Planner())
+        for i in range(150):
+            coordinator.step(frame(i,2))
+            self.assertLessEqual(len(coordinator.active), 1)
+        first, second = coordinator.history[:2]
+        self.assertEqual((first.robot_id, second.robot_id), ('left', 'right'))
+        self.assertEqual(first.status, 'FAILED_IN_REPLAY')
+        self.assertAlmostEqual(first.reserved_until, first.finish_time)
+        self.assertGreaterEqual(second.start_time, first.finish_time+config.planning_lead-1e-6)
+
     def test_future_input_changes_cannot_modify_an_already_issued_packet(self):
         a,b = self.coordinator(),self.coordinator()
         first_a = first_b = None
