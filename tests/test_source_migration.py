@@ -65,11 +65,17 @@ class SourceMigrationTests(unittest.TestCase):
         planner.options = options
         planner.poses = {'left': np.eye(4)}
         planner.requests = {'task': dict(selected_target=dict(tcp_transform=np.eye(4)), trajectory_revision=2)}
-        task = SimpleNamespace(grasp_time=3., task_id='task', robot_id='left', object_id='box')
-        for now, phase in [(1., 'approach'), (2.9, 'descend'), (3., 'close'), (3.3, 'lift')]:
-            goal = planner._target(task, now)
-            self.assertEqual(goal['phase'], phase)
-            self.assertEqual(goal['width_m'], .045 if now >= 3. else .09)
+        planner.observed_objects = {}
+        planner.lift_goals = {}
+        task = SimpleNamespace(grasp_time=3., task_id='task', robot_id='left', object_id='box',
+                               approach_reached=False, grasp_confirmed=False, close_started_at=None)
+        self.assertEqual(planner._target(task, 1.)['phase'], 'approach')
+        planner.poses['left'][2, 3] = options['approach_height']
+        self.assertEqual(planner._target(task, 2.9)['phase'], 'descend')
+        planner.poses['left'][2, 3] = 0.
+        self.assertEqual(planner._target(task, 3.)['phase'], 'close')
+        task.grasp_confirmed = True
+        self.assertEqual(planner._target(task, 3.3)['phase'], 'lift')
         planner.cancel('task')
         self.assertFalse(planner.requests)
 
@@ -88,7 +94,8 @@ class SourceMigrationTests(unittest.TestCase):
                     target[2, 3] -= options['approach_height']-.01
                     planner.requests[name] = dict(selected_target=dict(tcp_transform=target), trajectory_revision=1)
                     tasks[name] = SimpleNamespace(grasp_time=3., robot_id=name, task_id=name,
-                                                  object_id=name, failure_reason=None, grasp_checked=False)
+                                                  object_id=name, failure_reason=None, grasp_checked=False,
+                                                  approach_reached=False, grasp_confirmed=False, close_started_at=None)
                 from assignment_pipeline.types import ObjectObservation
                 from dynamic_grasp_toolkit import Pose
                 objects = {name: ObjectObservation(Pose(0., [.5, -.7, .205], [1., 0., 0., 0.]), (0., 0., 0.))

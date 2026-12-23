@@ -158,36 +158,58 @@ class GraspPlanner:
         goal[:3, :3] = (observed.rotation * predicted.inv()).as_matrix() @ goal[:3, :3]
         return goal
 
+    def _pose_reached(self, robot_id, goal):
+        position, rotation = errors(self.poses[robot_id], goal)
+        return position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']
+
     def at_grasp(self, task, observation):
+        now = observation.pose.time
         goal = self._tracked_goal(self.requests[task.task_id], observation.pose)
-        position, rotation = errors(self.poses[task.robot_id], goal)
-        if position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']:
-            return True
-        # Permit the arm to finish correcting while the fingers close. Only a
-        # miss at the end of the closing interval aborts the physical attempt.
-        deadline = task.grasp_time + self.options['close_duration']
-        return None if observation.pose.time < deadline-1e-6 else False
+        reached = self._pose_reached(task.robot_id, goal)
+        if task.close_started_at is not None:
+            if now < task.close_started_at + self.options['close_duration'] - 1e-6:
+                return None
+            return reached
+
+        # Keep tracking while the observed object is reachable and the existing
+        # reservation still has time for closing and at least one lift step.
+        latest_close = task.finish_time - self.options['close_duration'] - self.observation_dt
+        if now > latest_close + 1e-6:
+            return False
+        if now >= latest_close - 1e-6 and not (task.approach_reached and reached):
+            return False
+        return None
 
     def _target(self, task, now):
         item = self.requests[task.task_id]
         observed = self.observed_objects.get(task.object_id)
         goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
-        remaining = task.grasp_time-now
-        if remaining > 1e-6:
-            phase = 'approach' if remaining > self.options['descent_duration'] else 'descend'
-            goal[2, 3] += self.options['approach_height'] * min(1., remaining/self.options['descent_duration'])
-        elif -remaining < self.options['close_duration']-1e-6:
-            phase = 'close'
-            # The conveyor keeps moving while the fingers close. Track the
-            # observed block instead of clamping around a stale intercept pose.
+        if now >= task.grasp_time-1e-6 or task.approach_reached:
             goal = self._tracked_goal(item, observed)
-        else:
+        if task.grasp_confirmed:
             phase = 'lift'
-            goal = self.lift_goals.get(task.task_id)
-            if goal is None:
-                goal = self._tracked_goal(item, observed)
+            if task.task_id not in self.lift_goals:
                 goal[2, 3] += self.options['lift_height']
                 self.lift_goals[task.task_id] = goal.copy()
+            goal = self.lift_goals[task.task_id]
+        elif task.close_started_at is not None:
+            phase = 'close'
+        else:
+            if not task.approach_reached:
+                # Approach the predicted interception point before its time,
+                # then follow the current object if that time has passed.
+                pregrasp = goal.copy()
+                pregrasp[2, 3] += self.options['approach_height']
+                task.approach_reached = self._pose_reached(task.robot_id, pregrasp)
+                if not task.approach_reached:
+                    goal = pregrasp
+            if not task.approach_reached:
+                phase = 'approach'
+            elif now >= task.grasp_time-1e-6 and self._pose_reached(task.robot_id, goal):
+                phase = 'close'
+            else:
+                phase = 'descend'
+
         position, rotation = errors(self.poses[task.robot_id], goal)
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
                     task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
@@ -281,6 +303,10 @@ class GraspPlanner:
                     arm.set_width(command['width_m'])
                 self.moving.add(name)
                 self.applied_widths[name] = command['width_m']
+                task = active[command['task_id']]
+                if command['phase'] == 'close' and task.close_started_at is None:
+                    task.close_started_at = frame.time
+                    result.events.append(dict(event='GRIPPER_CLOSING_STARTED', task_id=task.task_id, time=frame.time))
                 row.update(status='COMMAND', q_rad=q.tolist(), dq_rad_s=dq.tolist(),
                            ddq_rad_s2=action['ddq'].tolist(), gripper_width_m=command['width_m'],
                            best_acceleration=action['best_acceleration'],

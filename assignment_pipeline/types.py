@@ -165,6 +165,8 @@ class Task:
     grasp_checked: bool = False
     grasp_confirmed: bool = False
     failure_reason: str | None = None
+    approach_reached: bool = False
+    close_started_at: float | None = None
 
 
 @dataclass
