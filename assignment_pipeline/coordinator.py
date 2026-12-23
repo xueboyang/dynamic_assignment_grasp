@@ -71,7 +71,10 @@ class AssignmentCoordinator:
             self.ready[task.robot_id] = task.reserved_until
             result.events.append(dict(event='TASK_STARTED_IN_REPLAY',task_id=task_id,time=now))
         for task_id,task in list(self.active.items()):
-            if not task.grasp_checked and now+EPS >= task.grasp_time:
+            if (self.planner is not None and not task.grasp_checked
+                    and task.object_id not in frame.objects):
+                task.failure_reason = 'OBJECT_OBSERVATION_LOST'
+            if task.failure_reason is None and not task.grasp_checked and now+EPS >= task.grasp_time:
                 observed = frame.objects.get(task.object_id)
                 confirmed = bool(observed and is_reachable(observed.pose.position,self.workspaces[task.robot_id]))
                 if confirmed and self.planner is not None:
@@ -84,15 +87,31 @@ class AssignmentCoordinator:
                         result.events.append(dict(event='GEOMETRIC_GRASP_CONFIRMED_IN_REPLAY',task_id=task_id,time=now))
                     else:
                         task.failure_reason = 'TCP_MISSED_INTERCEPTION'
-                        task.status = 'FAILED_IN_REPLAY'; task.failure_reason = task.failure_reason or 'ACTUAL_GRASP_POSITION_NOT_REACHABLE'
-                        result.events.append(dict(event='GRASP_FAILED_IN_REPLAY',task_id=task_id,time=now))
-            if now+EPS >= task.finish_time:
-                if task.grasp_confirmed:
-                    task.status = 'FINISHED_IN_REPLAY'
-                self.active.pop(task_id)
-                if self.planner is not None:
-                    self.planner.cancel(task_id)
-                result.events.append(dict(event='TASK_INTERVAL_ENDED',task_id=task_id,time=now))
+
+            if task.failure_reason is None and now+EPS >= task.finish_time and not task.grasp_confirmed:
+                task.failure_reason = 'TCP_MISSED_INTERCEPTION'
+
+            if task.failure_reason is not None:
+                # A failed attempt releases the arm and the object immediately.
+                task.status = 'FAILED_IN_REPLAY'
+                task.grasp_checked = True
+                task.grasp_confirmed = False
+                self.picked.discard(task.object_id)
+                task.finish_time = now
+                task.reserved_until = now
+                self.ready[task.robot_id] = now
+                self.external_rejection = True
+                result.events.append(dict(event='GRASP_FAILED_IN_REPLAY', task_id=task_id,
+                                          time=now, reason=task.failure_reason))
+            elif now+EPS >= task.finish_time:
+                task.status = 'FINISHED_IN_REPLAY'
+            else:
+                continue
+
+            self.active.pop(task_id)
+            if self.planner is not None:
+                self.planner.cancel(task_id)
+            result.events.append(dict(event='TASK_INTERVAL_ENDED',task_id=task_id,time=now))
 
     def _reconcile(self, proposals, windows, now):
         previous = {(task.object_id,task.robot_id,round(task.start_time,9)):task for task in self.plan.values()}

@@ -162,6 +162,57 @@ class HandoffAndCoordinatorTests(unittest.TestCase):
             coordinator.step(frame(i))
         self.assertEqual(len(coordinator.picked),2)
 
+    def test_failed_grasp_releases_robot_and_replans_without_success_cooldown(self):
+        class Planner:
+            def __init__(self):
+                self.cancelled = []
+
+            def observe(self, frame):
+                pass
+
+            def available(self, pair, now):
+                return True
+
+            def update(self, assignments, revision, now):
+                return []
+
+            def at_grasp(self, task, observed):
+                if task.robot_id == 'right':
+                    return True
+                return None if observed.pose.time < task.grasp_time+.2-1e-6 else False
+
+            def cancel(self, task_id):
+                self.cancelled.append(task_id)
+
+            def control(self, frame, active, result):
+                pass
+
+        cfg = replace(PipelineConfig(), prediction_horizon=2.6, grasp_offset=2.2,
+                      planning_lead=.2, task_duration=3.6, post_task_wait=2.)
+        planner = Planner()
+        coordinator = AssignmentCoordinator({'left':WORKSPACE,'right':WORKSPACE},
+            ['object_0','object_1'],50.,cfg,planner=planner)
+        for i in range(180):
+            coordinator.step(frame(i,2))
+        failed = next(t for t in coordinator.history if t.robot_id == 'left')
+        successful = next(t for t in coordinator.history if t.robot_id == 'right')
+        self.assertAlmostEqual(failed.grasp_time,3.4)
+        self.assertIn(failed.task_id,coordinator.active)
+        self.assertAlmostEqual(coordinator.ready['left'],6.8)
+        result = coordinator.step(frame(180,2))
+        self.assertEqual(failed.status,'FAILED_IN_REPLAY')
+        self.assertAlmostEqual(failed.finish_time,3.6)
+        self.assertAlmostEqual(failed.reserved_until,3.6)
+        self.assertAlmostEqual(coordinator.ready['left'],3.6)
+        self.assertNotIn(failed.task_id,coordinator.active)
+        self.assertIn(failed.task_id,planner.cancelled)
+        self.assertIn('INVALID_OR_REJECTED_PLAN',result.reasons)
+        retry = next(a for a in result.packet['assignments'] if a['object_id']==failed.object_id)
+        self.assertEqual(retry['robot_id'],'left')
+        self.assertAlmostEqual(retry['task_start_time'],3.8)
+        self.assertTrue(successful.grasp_confirmed)
+        self.assertAlmostEqual(coordinator.ready['right'],6.8)
+
     def test_future_input_changes_cannot_modify_an_already_issued_packet(self):
         a,b = self.coordinator(),self.coordinator()
         first_a = first_b = None
