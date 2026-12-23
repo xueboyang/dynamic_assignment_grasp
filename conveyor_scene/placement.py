@@ -3,6 +3,7 @@ import numpy as np
 
 BELT_CENTER = np.array([0.5, 0., 0.15])
 BELT_SIZE = np.array([0.36, 1.8, 0.06])
+CONVEYOR_DIRECTION = np.array([0., 1., 0.])
 BOX_SIZE = np.full(3, 0.05)
 PREPARATION_BOUNDS_XY = np.array([
     [BELT_CENTER[0]-BELT_SIZE[0]/2, -0.8],

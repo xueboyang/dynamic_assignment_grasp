@@ -11,7 +11,7 @@ from dynamic_grasp_toolkit import Pose
 from . import UR5_ASSET
 from .kinematics import SerialArm, transform
 from .kinematics import Limits
-from .placement import BOX_SIZE
+from .placement import BOX_SIZE, CONVEYOR_DIRECTION
 from .layout import build_layout, place_objects, build_placement_zones
 
 ARM_NAMES = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
@@ -235,7 +235,7 @@ class Scene:
             belt = rigid_box(stage, path, transform(np.eye(3), center),
                              size, kinematic=True, color=(0.08, 0.12, 0.14))
             surface = PhysxSchema.PhysxSurfaceVelocityAPI.Apply(belt)
-            surface.CreateSurfaceVelocityAttr(Gf.Vec3f(0., belt_speed, 0.))
+            surface.CreateSurfaceVelocityAttr(Gf.Vec3f(*(CONVEYOR_DIRECTION * belt_speed)))
             self.surfaces.append(surface)
         self.surface = self.surfaces[0]  # Legacy single-belt adapter.
         for name, zone in self.layout.placement_zones.items():

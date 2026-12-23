@@ -11,17 +11,26 @@ class GraspCandidate:
     yaw_deg: int
     joint_travel_time: float
     initial_rotation_deg: float
+    jaw_motion_alignment: float
     spheres: np.ndarray
 
 
-def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *, direct=False):
+def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *, direct=False,
+                     conveyor_direction=(0., 1., 0.), jaw_alignment_tolerance=.1):
     original = np.asarray(item['selected_target']['tcp_transform'], dtype=float)
     initial_rotation = model.fk(q0)[:3, :3]
+    motion = np.asarray(conveyor_direction, dtype=float)
+    motion /= np.linalg.norm(motion)
     valid = []
     configs = []
     for yaw in (0, 90, -90, 180):
         target = original.copy()
         target[:3, :3] = original[:3, :3] @ Rotation.from_euler('z', yaw, degrees=True).as_matrix()
+        # TCP X is the finger closing axis. Keep the jaw corridor open along
+        # conveyor motion so a closing finger cannot block the advancing cube.
+        alignment = abs(float(np.dot(target[:3, 0], motion)))
+        if alignment > jaw_alignment_tolerance:
+            continue
         pregrasp = target.copy()
         pregrasp[2, 3] += approach_height
         lift = target.copy()
@@ -44,7 +53,7 @@ def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *
         path = np.stack([q0, q_pre, q_grasp, q_lift])
         time = float(np.max(np.abs(np.diff(path, axis=0))/model.limits.velocity, axis=1).sum())
         angle = float(np.degrees(Rotation.from_matrix(initial_rotation.T @ target[:3,:3]).magnitude()))
-        valid.append((yaw, time, angle))
+        valid.append((yaw, time, angle, alignment))
         configs.extend((q_pre, q_grasp, q_lift))
     if not valid:
         return []
@@ -107,4 +116,5 @@ def apply_orientation(item, candidate, clearance):
     item['grasp_orientation_selection'] = dict(yaw_offset_deg=candidate.yaw_deg,
         initial_rotation_error_deg=candidate.initial_rotation_deg,
         joint_travel_time_lower_bound_s=candidate.joint_travel_time,
+        jaw_motion_alignment=candidate.jaw_motion_alignment,
         partner_target_clearance_m=clearance)

@@ -10,6 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from conveyor_scene.kinematics import Limits, SerialArm
+from conveyor_scene.placement import CONVEYOR_DIRECTION
 from .grasp_orientation import grasp_candidates, select_orientations, apply_orientation
 from .pick_place import PlacementState, release_goal, on_platform
 from conveyor_scene.layout import build_placement_zones
@@ -160,7 +161,8 @@ class GraspPlanner:
                 continue
             options = grasp_candidates(item, self.models[name], self.states[name][0],
                                        self.options['approach_height'], self.options['lift_height'],
-                                       self.fleet.target_spheres, direct=self.requires_placement)
+                                       self.fleet.target_spheres, direct=self.requires_placement,
+                                       conveyor_direction=CONVEYOR_DIRECTION)
             if not options:
                 rejected.append(dict(task_id=task_id, reason='IK_UNREACHABLE'))
                 self.failed_pairs[item['object_id'], name] = now+self.retry_delay
@@ -300,6 +302,10 @@ class GraspPlanner:
             goal = self._tracked_goal(item, observed)
         elif now >= task.grasp_time-1e-6 and now <= self._latest_close(task)+1e-6:
             current_goal = self._tracked_goal(item, observed)
+            # From the nominal interception time onward, keep chasing the
+            # observed block. Switching only after arrival would keep MPPI on
+            # the stale predicted pose while the conveyor continues moving.
+            goal = current_goal
             if self._pose_reached(task.robot_id, current_goal):
                 phase, goal = 'close', current_goal
         position, rotation = errors(self.poses[task.robot_id], goal)

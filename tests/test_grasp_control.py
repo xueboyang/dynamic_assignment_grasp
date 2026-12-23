@@ -6,6 +6,7 @@ import numpy as np
 from assignment_pipeline.types import ObjectObservation, StepResult
 from dynamic_grasp_toolkit import Pose
 from mr_storm.controller import GraspPlanner
+from mr_storm.grasp_orientation import grasp_candidates
 from mr_storm.pick_place import PlacementState, on_platform
 
 
@@ -138,19 +139,42 @@ class InterceptPlaceTest(unittest.TestCase):
         task.finish_time = 7.
         return planner, task
 
-    def test_intercept_keeps_one_predicted_goal_until_closure(self):
+    def test_intercept_tracks_observed_block_after_nominal_time(self):
         planner, task = self._intercept()
         task.approach_reached = False
         planner.observed_objects = {'box': Pose(2., [0., -.06, 0.], [1.,0.,0.,0.])}
         early = planner._target(task, 2.)
         self.assertEqual(early['phase'], 'intercept')
         np.testing.assert_allclose(early['goal'], np.eye(4))
-        planner.observed_objects = {'box': Pose(2.9, [0., -.006, 0.], [1.,0.,0.,0.])}
-        late = planner._target(task, 2.9)
+        planner.observed_objects = {'box': Pose(3.1, [0., .04, 0.], [1.,0.,0.,0.])}
+        late = planner._target(task, 3.1)
         self.assertEqual(late['phase'], 'intercept')
-        np.testing.assert_allclose(late['goal'], early['goal'])
-        planner.observed_objects = {'box': Pose(3., [0., 0., 0.], [1.,0.,0.,0.])}
-        self.assertEqual(planner._target(task, 3.)['phase'], 'close')
+        self.assertAlmostEqual(late['goal'][1, 3], .04)
+        planner.observed_objects = {'box': Pose(3.2, [0., 0., 0.], [1.,0.,0.,0.])}
+        self.assertEqual(planner._target(task, 3.2)['phase'], 'close')
+
+    def test_grasp_candidates_keep_closing_axis_perpendicular_to_conveyor(self):
+        class _Model:
+            home = np.eye(4)
+            q_ref = np.zeros(6)
+            limits = SimpleNamespace(velocity=np.ones(6))
+
+            @staticmethod
+            def fk(q):
+                return np.eye(4)
+
+            @staticmethod
+            def ik(target, seed):
+                return np.zeros(6)
+
+        target = np.eye(4)
+        target[:3, :3] = np.diag([1., -1., -1.])
+        item = dict(robot_id='left', selected_target=dict(tcp_transform=target))
+        options = grasp_candidates(item, _Model(), np.zeros(6), .1, .1,
+                                   lambda robot_id, joints: np.zeros((len(joints), 1, 4)),
+                                   direct=True, conveyor_direction=(0., 1., 0.))
+        self.assertEqual({candidate.yaw_deg for candidate in options}, {0, 180})
+        self.assertTrue(all(candidate.jaw_motion_alignment < 1e-9 for candidate in options))
 
     def test_transfer_requires_physical_lift_and_release_requires_settled_object(self):
         planner, task = self._intercept()
