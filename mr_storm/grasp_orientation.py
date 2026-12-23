@@ -1,0 +1,101 @@
+"""Choose cube-equivalent TCP orientations using IK and target sphere clearance."""
+from dataclasses import dataclass
+import math
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+
+@dataclass
+class GraspCandidate:
+    yaw_deg: int
+    joint_travel_time: float
+    initial_rotation_deg: float
+    spheres: np.ndarray
+
+
+def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk):
+    original = np.asarray(item['selected_target']['tcp_transform'], dtype=float)
+    initial_rotation = model.fk(q0)[:3, :3]
+    valid = []
+    configs = []
+    for yaw in (0, 90, -90, 180):
+        target = original.copy()
+        target[:3, :3] = original[:3, :3] @ Rotation.from_euler('z', yaw, degrees=True).as_matrix()
+        pregrasp = target.copy()
+        pregrasp[2, 3] += approach_height
+        lift = target.copy()
+        lift[2, 3] += lift_height
+        try:
+            q_pre = model.ik(pregrasp, q0)
+            q_grasp = model.ik(target, q_pre)
+            q_lift = model.ik(lift, q_grasp)
+        except ValueError:
+            continue
+        path = np.stack([q0, q_pre, q_grasp, q_lift])
+        time = float(np.max(np.abs(np.diff(path, axis=0))/model.limits.velocity, axis=1).sum())
+        angle = float(np.degrees(Rotation.from_matrix(initial_rotation.T @ target[:3,:3]).magnitude()))
+        valid.append((yaw, time, angle))
+        configs.extend((q_pre, q_grasp, q_lift))
+    if not valid:
+        return []
+    balls = sphere_fk(item['robot_id'], np.stack(configs))
+    return sorted((GraspCandidate(*data, balls[3*i:3*i+3]) for i, data in enumerate(valid)),
+                  key=lambda c: (c.joint_travel_time, c.initial_rotation_deg))
+
+
+def pair_clearance(item, candidate, other, other_candidate, interaction_window):
+    if (item['robot_id'] == other['robot_id']
+            or abs(item['grasp_time']-other['grasp_time']) > interaction_window+1e-6):
+        return math.inf
+    # Compare pregrasp, grasp and lift endpoints of concurrent interceptions.
+    # Dynamic trajectory collision evaluation remains the responsibility of MPC.
+    a = candidate.spheres
+    b = other_candidate.spheres
+    gap = (np.linalg.norm(a[:,:,None,:3]-b[:,None,:,:3], axis=-1)
+           - a[:,:,None,3] - b[:,None,:,3])
+    return float(gap.min())
+
+
+def select_orientations(candidates, fixed, interaction_window, beam_width=32):
+    # Retain several partial solutions to resolve coupled yaw choices without 4^N growth.
+    # Prefer all feasible assignments, then minimum joint travel lower bound.
+    states = [(0, 0., [], [])]
+    for item, options in candidates:
+        expanded = []
+        for missed, travel, chosen, rejected in states:
+            peers = fixed + chosen
+            for candidate in options:
+                clearance = min((pair_clearance(item, candidate, other, other_candidate, interaction_window)
+                                 for other, other_candidate in peers), default=math.inf)
+                if clearance < 0.:
+                    continue
+                expanded.append((missed, travel+candidate.joint_travel_time,
+                                 chosen+[(item,candidate)], rejected))
+            expanded.append((missed+1, travel, chosen, rejected+[item]))
+        states = sorted(expanded, key=lambda row: row[:2])[:beam_width]
+    _, _, chosen, rejected = states[0]
+    result = []
+    for item, candidate in chosen:
+        clearance = min((pair_clearance(item, candidate, other, other_candidate, interaction_window)
+                         for other, other_candidate in fixed+chosen
+                         if other['task_id'] != item['task_id']), default=math.inf)
+        result.append((item, candidate, clearance if math.isfinite(clearance) else None))
+    return result, rejected
+
+
+def apply_orientation(item, candidate, clearance):
+    turn = Rotation.from_euler('z', candidate.yaw_deg, degrees=True).as_matrix()
+    def rotate(target):
+        matrix = np.asarray(target['tcp_transform'], dtype=float).copy()
+        matrix[:3,:3] = matrix[:3,:3] @ turn
+        rotation = Rotation.from_matrix(matrix[:3,:3])
+        return dict(target, tcp_transform=matrix.tolist(),
+                    tcp_quaternion_wxyz=rotation.as_quat()[[3,0,1,2]].tolist(),
+                    tcp_rpy_rad=rotation.as_euler('xyz').tolist())
+    item['selected_target'] = rotate(item['selected_target'])
+    item['candidate_targets'] = [rotate(target) for target in item['candidate_targets']]
+    item['grasp_orientation_selection'] = dict(yaw_offset_deg=candidate.yaw_deg,
+        initial_rotation_error_deg=candidate.initial_rotation_deg,
+        joint_travel_time_lower_bound_s=candidate.joint_travel_time,
+        partner_target_clearance_m=clearance)

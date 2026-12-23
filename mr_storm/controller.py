@@ -10,6 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from conveyor_scene.kinematics import Limits, SerialArm
+from .grasp_orientation import grasp_candidates, select_orientations, apply_orientation
 from projects_root.experiments.utils.summarize_experiment import summarize_run
 from projects_root.experiments.utils.timing_results import timing_rows
 from projects_root.projects.dynamic_obs.dynamic_obs_predictor.neighbor_pruning import NeighborPruning
@@ -70,6 +71,7 @@ class GraspPlanner:
         self.physical_lift_candidates = set()
         self.scene = scene
         self.requests = {}
+        self.selected_grasps = {}
         self.failed_pairs = {}
         self.records = []
         self.retry_delay = config.update_interval
@@ -97,31 +99,43 @@ class GraspPlanner:
 
     def cancel(self, task_id):
         self.requests.pop(task_id, None)
+        self.selected_grasps.pop(task_id, None)
         self.lift_goals.pop(task_id, None)
 
     def update(self, assignments, revision, now):
         rejected = []
+        candidates = []
+        # Already dispatched tasks keep their previously chosen grasp geometry.
+        updating = {item['task_id'] for item in assignments}
+        fixed = [(self.requests[key], candidate) for key, candidate in self.selected_grasps.items()
+                 if key not in updating and key in self.requests]
         for item in assignments:
             name = item['robot_id']
-            target = np.asarray(item['selected_target']['tcp_transform'], float)
             task_id = item['task_id']
             if not (now <= item['task_start_time'] < item['grasp_time'] <= item['prediction_valid_until']+1e-6):
                 rejected.append(dict(task_id=task_id, reason='INVALID_INTERCEPTION_TIME'))
                 continue
-            model = self.models[name]
-            try:
-                # Screen impossible requests before dispatch. IK is never the control policy.
-                q_goal = model.ik(target, self.states[name][0])
-                raised = target.copy()
-                raised[2, 3] += self.options['lift_height']
-                model.ik(raised, q_goal)
-            except ValueError:
+            options = grasp_candidates(item, self.models[name], self.states[name][0],
+                                       self.options['approach_height'], self.options['lift_height'],
+                                       self.fleet.target_spheres)
+            if not options:
                 rejected.append(dict(task_id=task_id, reason='IK_UNREACHABLE'))
                 self.failed_pairs[item['object_id'], name] = now+self.retry_delay
                 continue
+            candidates.append((item, options))
+
+        selected, conflicts = select_orientations(candidates, fixed,
+            interaction_window=self.options['descent_duration']+self.options['close_duration'])
+        for item in conflicts:
+            rejected.append(dict(task_id=item['task_id'], reason='GRASP_TARGET_PAIR_COLLISION'))
+            self.failed_pairs[item['object_id'], item['robot_id']] = now+self.retry_delay
+        for item, candidate, clearance in selected:
+            apply_orientation(item, candidate, clearance)
+            task_id = item['task_id']
             item['trajectory_revision'] = revision
             item['trajectory_file'] = 'joint_trajectories.jsonl'
             self.requests[task_id] = item
+            self.selected_grasps[task_id] = candidate
         return rejected
 
     def pace(self):

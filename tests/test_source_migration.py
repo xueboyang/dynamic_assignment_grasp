@@ -67,6 +67,7 @@ class SourceMigrationTests(unittest.TestCase):
         planner.requests = {'task': dict(selected_target=dict(tcp_transform=np.eye(4)), trajectory_revision=2)}
         planner.observed_objects = {}
         planner.lift_goals = {}
+        planner.selected_grasps = {}
         task = SimpleNamespace(grasp_time=3., task_id='task', robot_id='left', object_id='box',
                                approach_reached=False, grasp_confirmed=False, close_started_at=None)
         self.assertEqual(planner._target(task, 1.)['phase'], 'approach')

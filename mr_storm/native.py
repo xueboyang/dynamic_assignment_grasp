@@ -129,6 +129,17 @@ class NativeFleet:
             self.observation_model = CudaRobotModel(CudaRobotModelConfig.from_data_dict(deepcopy(robot)))
             self.executor = ThreadPoolExecutor(max_workers=count, thread_name_prefix='mrstorm')
 
+    @torch.no_grad()
+    def target_spheres(self, name, joint_positions):
+        """World collision spheres at candidate target configurations."""
+        planner = self.planners[name]
+        model = self.observation_model if self.mode == 'async' else planner.crm
+        tensor = planner.solver.tensor_args.to_device
+        balls = model.forward(tensor(np.asarray(joint_positions)))[-1]
+        base = tensor(self.bases[name])
+        xyz = balls[..., :3] @ base[:3, :3].T + base[:3, 3]
+        return torch.cat((xyz, balls[..., 3:]), -1).cpu().numpy().copy()
+
     def _check_calibration(self, name, model):
         planner = self.planners[name]
         q = np.stack([model.q_ref, model.q_ref + np.array([.1, -.1, .08, .12, .03, -.15])])
