@@ -32,8 +32,5 @@
       "deadline_gain": 4.0
     }
   },
-  "static_priority_order": [
-    "left",
-    "right"
-  ]
+  "static_priority_order": "auto"
 }

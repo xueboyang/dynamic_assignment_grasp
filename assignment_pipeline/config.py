@@ -46,7 +46,7 @@ class PipelineConfig:
     grasp_height_offset: float = .005  # m，[0,+∞)；依物块、夹爪及TCP定义标定，不是接近距离。
     max_grasp_tilt: float = math.pi/2  # rad，[0,pi/2]；只允许TCP接近轴向下或水平。
     assume_upright: bool = False  # bool；True仅为缺失姿态时显式假设单位旋转。
-    static_priority_order: tuple[str, ...] = ()
+    static_priority_order: tuple[str, ...] | str = ()
     vns: VNSConfig = field(default_factory=VNSConfig)
 
     def __post_init__(self):
@@ -97,13 +97,25 @@ class PipelineConfig:
             if self.rls_update_interval*hz < 1-1e-7 or abs(self.rls_update_interval*hz-round(self.rls_update_interval*hz)) > 1e-7:
                 raise ValueError('RLS interval must be an integer multiple of the actual observation interval; use auto for 30Hz')
 
+    def resolve_static_priority_order(self, robot_names):
+        """Return this scenario's complete robot cycle; 'auto' follows layout order."""
+        names = tuple(robot_names)
+        if self.static_priority_order == 'auto':
+            return names
+        if isinstance(self.static_priority_order, str):
+            raise ValueError("static_priority_order must be 'auto' or a list of robot names")
+        order = tuple(self.static_priority_order)
+        if order and (len(order) != len(names) or set(order) != set(names)):
+            raise ValueError('static_priority_order must list every robot exactly once')
+        return order
+
     def to_dict(self):
         return asdict(self)
 
     @classmethod
     def from_dict(cls, values):
         values = dict(values)
-        if 'static_priority_order' in values:
+        if 'static_priority_order' in values and values['static_priority_order'] != 'auto':
             values['static_priority_order'] = tuple(values['static_priority_order'])
         if 'vns' in values:
             values['vns'] = VNSConfig(**values['vns'])

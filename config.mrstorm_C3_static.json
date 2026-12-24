@@ -28,8 +28,5 @@
     "wta_trust": 0.0,
     "safety_margin": 0.02
   },
-  "static_priority_order": [
-    "left",
-    "right"
-  ]
+  "static_priority_order": "auto"
 }

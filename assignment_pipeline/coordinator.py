@@ -18,10 +18,7 @@ class AssignmentCoordinator:
         self.config.validate_sampling(sample_hz)
         self.workspaces, self.object_ids, self.hz = dict(workspaces),set(object_ids),sample_hz
         self.ready = {robot:0. for robot in workspaces}
-        self.priority_order = tuple(self.config.static_priority_order)
-        if self.priority_order and (len(self.priority_order) != len(workspaces)
-                                    or set(self.priority_order) != set(workspaces)):
-            raise ValueError('static_priority_order must list every robot exactly once')
+        self.priority_order = self.config.resolve_static_priority_order(workspaces)
         self.priority_cursor = 0
         self.bank = PredictionBank(self.config,sample_hz)
         self.pool = TaskPool(self.config)

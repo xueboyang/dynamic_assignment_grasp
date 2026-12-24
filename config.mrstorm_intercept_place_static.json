@@ -39,9 +39,6 @@
     "static_priority_collision_ratio": 3.0,
     "intercept_clearance_weight": 0.0
   },
-  "static_priority_order": [
-    "left",
-    "right"
-  ],
+  "static_priority_order": "auto",
   "deadline": 25.0
 }

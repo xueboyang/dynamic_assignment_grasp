@@ -90,13 +90,14 @@ class GraspPlanner:
             raise ValueError('MR-STORM multi-arm mode requires at least two UR5 arms')
         self.models = {}
         self.states = {}
+        priority_order = config.resolve_static_priority_order(workspaces)
         self.options = dict(options, planning_mode=options.get('planning_mode', 'sync'),
-                            static_priority_order=list(config.static_priority_order))
+                            static_priority_order=list(priority_order))
         self.requires_placement = options.get('execution_mode') == 'intercept_place'
         self.placement_states = {}
         self.placement_zones = (layout.get('placement_zones') or build_placement_zones(
             {name: data['base_pose'] for name, data in workspaces.items()})) if self.requires_placement else {}
-        self.static_wait_avoidance = bool(config.static_priority_order and options.get('static_wait_avoidance', True))
+        self.static_wait_avoidance = bool(priority_order and options.get('static_wait_avoidance', True))
         self.options['static_wait_avoidance'] = self.static_wait_avoidance
         self.wait_goals = {}
         self.last_observation_wall = None

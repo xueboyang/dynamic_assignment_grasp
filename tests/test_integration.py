@@ -229,6 +229,18 @@ class HandoffAndCoordinatorTests(unittest.TestCase):
         self.assertGreaterEqual(grants[1]['time'], releases[0]['time']+config.planning_lead-1e-6)
         self.assertEqual(releases[0]['status'], 'FINISHED_IN_REPLAY')
 
+    def test_auto_static_priority_uses_every_scenario_robot(self):
+        names = ('robot_c0_r0', 'robot_c0_r1', 'robot_c0_r2', 'robot_c1_r0',
+                 'robot_c1_r1', 'robot_c2_r0', 'robot_c2_r1', 'robot_c2_r2')
+        config = PipelineConfig.from_dict({'static_priority_order': 'auto'})
+        self.assertEqual(config.resolve_static_priority_order(names), names)
+        workspaces = {name: dict(WORKSPACE) for name in names}
+        coordinator = AssignmentCoordinator(workspaces, ['object_0'], 50, config)
+        self.assertEqual(coordinator.priority_order, names)
+        explicit = PipelineConfig.from_dict({'static_priority_order': ['left', 'right']})
+        with self.assertRaisesRegex(ValueError, 'must list every robot exactly once'):
+            explicit.resolve_static_priority_order(names)
+
     def test_static_priority_releases_failed_attempt_to_next_arm(self):
         class Planner:
             def observe(self, frame): pass
