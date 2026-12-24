@@ -12,7 +12,23 @@ class GraspCandidate:
     joint_travel_time: float
     initial_rotation_deg: float
     jaw_motion_alignment: float
+    minimum_pregrasp_time_s: float
+    q_pregrasp: np.ndarray
+    q_grasp: np.ndarray
+    q_lift: np.ndarray
     spheres: np.ndarray
+
+
+def minimum_joint_move_time(q0, q1, limits):
+    """Rest-to-rest minimum time per joint under velocity/acceleration bounds."""
+    delta = np.abs(np.asarray(q1, dtype=float)-np.asarray(q0, dtype=float))
+    velocity = np.asarray(limits.velocity, dtype=float)
+    acceleration = np.asarray(limits.acceleration, dtype=float)
+    ramp = velocity*velocity/acceleration
+    time = np.where(delta >= ramp,
+                    delta/velocity+velocity/acceleration,
+                    2.*np.sqrt(delta/acceleration))
+    return float(np.max(time))
 
 
 def perpendicular_jaw_orientations(conveyor_direction=(0., 1., 0.)):
@@ -65,10 +81,11 @@ def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *
             q_lift = model.ik(lift, q_grasp)
         except ValueError:
             continue
-        path = np.stack([q0, q_pre, q_grasp, q_lift])
-        time = float(np.max(np.abs(np.diff(path, axis=0))/model.limits.velocity, axis=1).sum())
+        path = (q0, q_pre, q_grasp, q_lift)
+        time = sum(minimum_joint_move_time(a, b, model.limits) for a, b in zip(path, path[1:]))
+        reach_time = minimum_joint_move_time(q0, q_pre, model.limits)
         angle = float(np.degrees(Rotation.from_matrix(initial_rotation.T @ target[:3,:3]).magnitude()))
-        valid.append((yaw, time, angle, alignment))
+        valid.append((yaw, time, angle, alignment, reach_time, q_pre.copy(), q_grasp.copy(), q_lift.copy()))
         configs.extend((q_pre, q_grasp, q_lift))
     if not valid:
         return []
@@ -131,5 +148,6 @@ def apply_orientation(item, candidate, clearance):
     item['grasp_orientation_selection'] = dict(yaw_offset_deg=candidate.yaw_deg,
         initial_rotation_error_deg=candidate.initial_rotation_deg,
         joint_travel_time_lower_bound_s=candidate.joint_travel_time,
+        minimum_pregrasp_time_s=candidate.minimum_pregrasp_time_s,
         jaw_motion_alignment=candidate.jaw_motion_alignment,
         partner_target_clearance_m=clearance)

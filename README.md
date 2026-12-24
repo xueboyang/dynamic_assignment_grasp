@@ -79,6 +79,7 @@ python main.py --case-dir results/live_source/robots_2 --config config.mrstorm.j
 
 - `mr_storm/configs/O.yml` 为原始代价及采样配置。`config.mrstorm.json` 中的 iterations、particles、horizon 分别覆盖迭代数（含冷启动）、候选数及预测步数，默认 5、80、20。姿态代价与位置代价分别对应 `pose_cfg.weight[0]` 和 `pose_cfg.weight[1]`；当前 `config.mrstorm_intercept_place_static.json` 将其覆盖为 `500` 和 `50`，启动日志中的 `MRSTORM_COST_CONFIG` 会打印最终值。详细计时使用 eager 模式。
 - 抓取目标中 TCP X 轴为手指闭合轴。候选朝向会过滤掉闭合轴沿传送带 `+Y` 方向的目标，使手指从物块两侧沿 X 方向闭合，不阻挡物块沿 Y 方向进入夹爪；静态等待位姿也使用垂直于传送带的抓取准备朝向。`intercept_place_static` 采用 VNS 抓取时刻 `T` 的固定倒排时序：在 `T-descent_duration-close_duration` 前到达预测抓取位姿上方 `approach_height`（当前 60 mm），在 `T-close_duration` 前完成下降，并持续闭爪到 `T`。执行阶段不再用实际观测改写拦截目标；未按两个阶段截止时间到位会直接判定失败，避免超过 VNS 可达窗口后继续规划。实际观测只用于抓取确认、物理抬升和后续搬运。
+- 当前 `intercept_place_static` 设置 `grasp_offset=3.0 s`、`prediction_horizon=3.6 s`、`planning_lead=0.2 s`。扣除下降 0.6 s 和闭爪 0.2 s 后，从任务开始到预抓取截止有 2.2 s 的运动时间；预测视野比最晚规划抓取时刻多 0.4 s。
 - `mr_storm.neighbor_pruning.mode` 可选 full、batched_full、distance、gnn。切换时固定机器人数量、seed 和采样预算。GNN 沿用原项目的参数初始化。
 - `mr_storm/configs/ur5.yml` 配套本场景的六轴 UR5 和 90 mm TCP 偏置。碰撞球采用原 UR5e 臂体近似加固定张开夹爪，共 32 个。模型未动态附着被抓方块。在线初始化会核对 cuRobo 与场景标定 FK。
 - UR5 初始关节姿态在 `HOME` 基础上将第六腕关节预转 `+π/2`，初始 TCP 位置不变，但手指闭合轴 TCP X 对左臂指向世界 `-X`、对右臂指向 `+X`，均垂直于传送带 `+Y`。场景首次初始化和在线观测重置都使用该抓取准备姿态。

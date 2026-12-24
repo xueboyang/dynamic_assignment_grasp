@@ -186,6 +186,15 @@ class GraspPlanner:
                 rejected.append(dict(task_id=task_id, reason='IK_UNREACHABLE'))
                 self.failed_pairs[item['object_id'], name] = now+self.retry_delay
                 continue
+            available = (item['grasp_time']-self.options['descent_duration']
+                         -self.options['close_duration']-now)
+            feasible = [candidate for candidate in options
+                        if candidate.minimum_pregrasp_time_s <= available+1e-9]
+            if not feasible:
+                rejected.append(dict(task_id=task_id, reason='GRASP_MOTION_TIME_INFEASIBLE'))
+                self.failed_pairs[item['object_id'], name] = now+self.retry_delay
+                continue
+            options = feasible
             candidates.append((item, options))
 
         selected, conflicts = select_orientations(candidates, fixed,

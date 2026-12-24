@@ -6,7 +6,8 @@ import numpy as np
 from assignment_pipeline.types import ObjectObservation, StepResult
 from dynamic_grasp_toolkit import Pose
 from mr_storm.controller import GraspPlanner
-from mr_storm.grasp_orientation import grasp_candidates, perpendicular_jaw_orientations
+from mr_storm.grasp_orientation import (grasp_candidates, minimum_joint_move_time,
+                                       perpendicular_jaw_orientations)
 from mr_storm.pick_place import PlacementState, on_platform
 
 
@@ -192,7 +193,7 @@ class InterceptPlaceTest(unittest.TestCase):
         class _Model:
             home = np.eye(4)
             q_ref = np.zeros(6)
-            limits = SimpleNamespace(velocity=np.ones(6))
+            limits = SimpleNamespace(velocity=np.ones(6), acceleration=np.ones(6))
 
             @staticmethod
             def fk(q):
@@ -210,6 +211,20 @@ class InterceptPlaceTest(unittest.TestCase):
                                    direct=False, conveyor_direction=(0., 1., 0.))
         self.assertEqual({candidate.yaw_deg for candidate in options}, {0, 180})
         self.assertTrue(all(candidate.jaw_motion_alignment < 1e-9 for candidate in options))
+        self.assertTrue(all(candidate.q_pregrasp.shape == (6,) and
+                            candidate.q_grasp.shape == (6,) and
+                            candidate.q_lift.shape == (6,) for candidate in options))
+        self.assertTrue(all(candidate.minimum_pregrasp_time_s == 0. for candidate in options))
+
+    def test_minimum_joint_move_time_respects_velocity_and_acceleration(self):
+        limits = SimpleNamespace(velocity=np.full(6, 2.), acceleration=np.full(6, 5.))
+        start, target = np.zeros(6), np.zeros(6)
+        target[0] = .2       # acceleration-limited
+        target[1] = 2.       # velocity-limited
+        self.assertAlmostEqual(minimum_joint_move_time(start, target, limits), 1.4)
+        target[:] = 0.
+        target[0] = .2
+        self.assertAlmostEqual(minimum_joint_move_time(start, target, limits), .4)
 
     def test_ready_orientation_keeps_jaw_perpendicular_to_conveyor(self):
         motion = np.array([0., 1., 0.])

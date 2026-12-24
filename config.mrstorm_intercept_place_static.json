@@ -1,7 +1,7 @@
 {
-  "prediction_horizon": 2.6,
+  "prediction_horizon": 3.6,
   "task_duration": 7.0,
-  "grasp_offset": 2.2,
+  "grasp_offset": 3.0,
   "planning_lead": 0.2,
   "mr_storm": {
     "planning_mode": "sync",
