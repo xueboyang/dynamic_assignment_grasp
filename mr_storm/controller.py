@@ -35,9 +35,11 @@ def validate(config, options, hz):
     if options.get('execution_mode', 'staged') not in ('staged', 'intercept_place'):
         raise ValueError('execution_mode must be staged or intercept_place')
     if options.get('execution_mode') == 'intercept_place':
-        for key in ('grasp_late_tolerance_s', 'placement_reserve_s', 'release_duration_s'):
+        for key in ('placement_reserve_s', 'release_duration_s'):
             if not math.isfinite(options[key]) or options[key] <= 0:
                 raise ValueError(f'Invalid {key}')
+        if config.grasp_offset + 1e-9 < options['descent_duration']+options['close_duration']:
+            raise ValueError('grasp_offset must cover descent_duration and close_duration')
         if config.task_duration-config.grasp_offset <= options['close_duration']+options['placement_reserve_s']:
             raise ValueError('Reserve time for closing, lifting, transferring and releasing')
     clearance_weight = options.get('intercept_clearance_weight', 0.)
@@ -63,11 +65,6 @@ def validate(config, options, hz):
         margin = options['safety_margin']
         if not isinstance(margin, (int, float)) or isinstance(margin, bool) or not math.isfinite(margin) or margin <= 0:
             raise ValueError('safety_margin must be a finite positive number in metres')
-    if 'pregrasp_height_tolerance_m' in options:
-        slack = options['pregrasp_height_tolerance_m']
-        if (not isinstance(slack, (int, float)) or isinstance(slack, bool)
-                or not math.isfinite(slack) or slack < 0):
-            raise ValueError('pregrasp_height_tolerance_m must be finite and nonnegative')
     for key in ('iterations', 'particles', 'horizon'):
         if type(options[key]) is not int or options[key] < 1:
             raise ValueError(f'{key} must be a positive integer')
@@ -176,6 +173,10 @@ class GraspPlanner:
             if not (now <= item['task_start_time'] < item['grasp_time'] <= item['prediction_valid_until']+1e-6):
                 rejected.append(dict(task_id=task_id, reason='INVALID_INTERCEPTION_TIME'))
                 continue
+            window = item.get('reachable_grasp_window')
+            if window is not None and not (window[0]-1e-6 <= item['grasp_time'] <= window[1]+1e-6):
+                rejected.append(dict(task_id=task_id, reason='GRASP_TIME_OUTSIDE_REACHABLE_WINDOW'))
+                continue
             options = grasp_candidates(item, self.models[name], self.states[name][0],
                                        self.options['approach_height'], self.options['lift_height'],
                                        self.fleet.target_spheres, direct=False,
@@ -238,20 +239,9 @@ class GraspPlanner:
         position, rotation = errors(self.poses[robot_id], goal)
         return position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']
 
-    def _pregrasp_ready(self, robot_id, goal):
-        """Allow descent when aligned over the block and never below pregrasp height."""
-        actual = self.poses[robot_id]
-        horizontal = float(np.linalg.norm(actual[:2, 3]-goal[:2, 3]))
-        _, rotation = errors(actual, goal)
-        minimum_z = goal[2, 3]-self.options.get('pregrasp_height_tolerance_m', .01)
-        return (horizontal <= self.options['grasp_tolerance_m']
-                and rotation <= self.options['grasp_tolerance_rad']
-                and float(actual[2, 3]) >= minimum_z)
-
     def _latest_close(self, task):
         if getattr(self, 'requires_placement', False):
-            return min(task.grasp_time+self.options['grasp_late_tolerance_s'],
-                       task.finish_time-self.options['close_duration']-self.options['placement_reserve_s'])
+            return task.grasp_time-self.options['close_duration']
         return task.finish_time-self.options['close_duration']-self.observation_dt
 
     def after_grasp(self, task, observation, now):
@@ -291,6 +281,13 @@ class GraspPlanner:
         now = observation.pose.time
         goal = self._tracked_goal(self.requests[task.task_id], observation.pose)
         reached = self._pose_reached(task.robot_id, goal)
+        if getattr(self, 'requires_placement', False):
+            if now < task.grasp_time-1e-6:
+                return None
+            if task.close_started_at is None:
+                return False
+            closed = now >= task.close_started_at+self.options['close_duration']-1e-6
+            return bool(closed and reached)
         if task.close_started_at is not None:
             if now < task.close_started_at + self.options['close_duration'] - 1e-6:
                 return None
@@ -308,7 +305,12 @@ class GraspPlanner:
     def _intercept_target(self, task, now):
         item = self.requests[task.task_id]
         observed = self.observed_objects.get(task.object_id)
-        goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
+        low_goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
+        pregrasp = low_goal.copy()
+        pregrasp[2, 3] += self.options['approach_height']
+        descent_start = task.grasp_time-self.options['close_duration']-self.options['descent_duration']
+        close_start = task.grasp_time-self.options['close_duration']
+        goal = pregrasp
         phase = 'intercept'
         if task.grasp_confirmed:
             state = self.placement_states.get(task.task_id)
@@ -320,51 +322,38 @@ class GraspPlanner:
                 if drop is None:
                     task.failure_reason = 'NO_AVAILABLE_PLACEMENT_SLOT'
                     drop = lift.copy()
-                state = PlacementState(lift, drop, float(observed.position[2]) if observed else float(goal[2,3]-.005))
+                state = PlacementState(lift, drop, float(observed.position[2]) if observed else float(low_goal[2,3]-.005))
                 self.placement_states[task.task_id] = state
             phase = state.phase
             goal = state.lift_goal if phase == 'lift' else state.release_goal
         elif task.close_started_at is not None:
             phase = 'close'
-            goal = self._tracked_goal(item, observed)
-        else:
-            # Keep the gripper at a collision-free pregrasp clearance while
-            # intercepting. After the nominal time it follows the observed
-            # object; it descends only after the pregrasp pose has been reached.
-            predicted_pregrasp = goal.copy()
-            predicted_pregrasp[2, 3] += self.options['approach_height']
-            tracked_low = self._tracked_goal(item, observed)
-            tracked_pregrasp = tracked_low.copy()
-            tracked_pregrasp[2, 3] += self.options['approach_height']
-            if now < task.grasp_time-1e-6:
-                phase, goal = 'intercept', predicted_pregrasp
-                task.approach_reached = self._pregrasp_ready(task.robot_id, predicted_pregrasp)
-            elif getattr(task, 'descent_started', False):
-                # Once descent has begun, continue tracking the low grasp
-                # pose through closure; never return to the pregrasp branch.
-                goal = tracked_low
-                phase = 'close' if self._pose_reached(task.robot_id, tracked_low) else 'descend'
-            elif not self._pregrasp_ready(task.robot_id, tracked_pregrasp):
-                # Never descend toward the cube while still outside the
-                # collision-free pregrasp envelope. Keep following the moving
-                # pregrasp until it is actually reached.
-                phase, goal = 'intercept', tracked_pregrasp
-                task.approach_reached = False
-            elif task.close_started_at is None and now <= self._latest_close(task)+1e-6:
-                # Descend and close while continuously tracking the moving
-                # object. MPPI dynamics determine the fastest feasible descent.
-                task.approach_reached = True
-                task.descent_started = True
-                goal = tracked_low
-                if self._pose_reached(task.robot_id, tracked_low):
-                    phase = 'close'
+            goal = low_goal
+        elif now+1e-6 < descent_start:
+            # Hold above the selected interception pose until the scheduled
+            # descent interval begins.
+            phase, goal = 'intercept', pregrasp
+        elif now+1e-6 < close_start:
+            if not getattr(task, 'descent_started', False):
+                if not self._pose_reached(task.robot_id, pregrasp):
+                    task.approach_reached = False
+                    task.failure_reason = 'PREGRASP_ARRIVAL_MISSED'
                 else:
-                    phase = 'descend'
+                    task.approach_reached = True
+                    task.descent_started = True
+            phase = 'intercept' if task.failure_reason is not None else 'descend'
+            goal = pregrasp if task.failure_reason is not None else low_goal
+        elif task.descent_started and self._pose_reached(task.robot_id, low_goal):
+            phase, goal = 'close', low_goal
+        else:
+            task.failure_reason = 'DESCENT_NOT_COMPLETED'
+            phase, goal = 'descend', low_goal
         position, rotation = errors(self.poses[task.robot_id], goal)
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
                     task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
                     width_m=.045 if phase in ('close', 'lift', 'transfer') else .09,
                     grasp_time_remaining_s=task.grasp_time-now,
+                    pregrasp_time_remaining_s=descent_start-now,
                     latest_close_remaining_s=self._latest_close(task)-now, priority_role='task')
 
     def _target(self, task, now):
@@ -486,7 +475,7 @@ class GraspPlanner:
             if observed is not None:
                 row.update(object_world_m=observed.position.tolist(), object_z_m=float(observed.position[2]))
             action = outputs[name]
-            for key in ('grasp_time_remaining_s', 'latest_close_remaining_s'):
+            for key in ('grasp_time_remaining_s', 'pregrasp_time_remaining_s', 'latest_close_remaining_s'):
                 if key in command:
                     row[key] = command[key]
             if 'descent_deadline' in action:

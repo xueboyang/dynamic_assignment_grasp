@@ -131,7 +131,7 @@ class InterceptPlaceTest(unittest.TestCase):
         planner = _planner()
         planner.requires_placement = True
         planner.placement_states = {}
-        planner.options.update(grasp_late_tolerance_s=.4, placement_reserve_s=3., release_duration_s=.4)
+        planner.options.update(placement_reserve_s=3., release_duration_s=.4)
         planner.placement_zones = {'left': dict(center=[.18,.38,.05], size=[.22,.32,.10],
                                                slots=[[.18,.38,.22]], surface_z_m=.1)}
         planner.models = {'left': SimpleNamespace(home=np.eye(4), q_ref=np.zeros(6), ik=lambda *_: np.zeros(6))}
@@ -139,43 +139,54 @@ class InterceptPlaceTest(unittest.TestCase):
         task.finish_time = 7.
         return planner, task
 
-    def test_intercept_uses_pregrasp_then_tracks_during_fast_descent_close(self):
+    def test_intercept_follows_vns_schedule_without_observed_target_tracking(self):
         planner, task = self._intercept()
         task.approach_reached = False
-        planner.observed_objects = {'box': Pose(2., [0., -.06, 0.], [1.,0.,0.,0.])}
+        planner.observed_objects = {'box': Pose(2., [0., .06, 0.], [1.,0.,0.,0.])}
         early = planner._target(task, 2.)
         self.assertEqual(early['phase'], 'intercept')
         self.assertAlmostEqual(early['goal'][2, 3], planner.options['approach_height'])
         self.assertEqual(early['width_m'], .09)
         planner.poses['left'] = early['goal'].copy()
-        self.assertEqual(planner._target(task, 2.1)['phase'], 'intercept')
-        self.assertTrue(task.approach_reached)
-        planner.observed_objects = {'box': Pose(3.1, [0., .04, 0.], [1.,0.,0.,0.])}
-        tracking = planner._target(task, 3.1)
-        self.assertEqual(tracking['phase'], 'intercept')
-        self.assertAlmostEqual(tracking['goal'][1, 3], .04)
-        self.assertAlmostEqual(tracking['goal'][2, 3], planner.options['approach_height'])
-        # Aligned in XY, safely above pregrasp Z, but outside the 3-D 25 mm
-        # ball: this must still authorize descent.
+        descent = planner._target(task, 2.2)
+        self.assertEqual(descent['phase'], 'descend')
+        self.assertEqual(descent['width_m'], .09)
+        np.testing.assert_allclose(descent['goal'], np.eye(4))
+        self.assertTrue(task.descent_started)
         planner.poses['left'] = np.eye(4)
-        planner.poses['left'][:3, 3] = [.017, .026, .1226]
-        ready = planner._target(task, 3.1)
-        self.assertEqual(ready['phase'], 'descend')
-        self.assertEqual(ready['width_m'], .09)
-        self.assertAlmostEqual(ready['goal'][1, 3], .04)
-        self.assertAlmostEqual(ready['goal'][2, 3], 0.)
-        planner.poses['left'] = ready['goal'].copy()
-        planner.observed_objects = {'box': Pose(3.15, [0., .05, 0.], [1.,0.,0.,0.])}
-        close_start = planner._target(task, 3.15)
-        self.assertEqual(close_start['phase'], 'close')
-        self.assertEqual(close_start['width_m'], .045)
-        self.assertAlmostEqual(close_start['goal'][1, 3], .05)
-        planner.poses['left'] = close_start['goal'].copy()
-        planner.observed_objects = {'box': Pose(3.2, [0., .06, 0.], [1.,0.,0.,0.])}
-        close = planner._target(task, 3.2)
-        self.assertEqual(close['phase'], 'close')
-        self.assertEqual(close['width_m'], .045)
-        self.assertAlmostEqual(close['goal'][1, 3], .06)
+        planner.poses['left'][2, 3] = .05
+        midway = planner._target(task, 2.5)
+        self.assertEqual(midway['phase'], 'descend')
+        self.assertIsNone(task.failure_reason)
+        planner.poses['left'] = descent['goal'].copy()
+        task.close_started_at = 2.8
+        planner.observed_objects = {'box': Pose(2.9, [0., .06, 0.], [1.,0.,0.,0.])}
+        closing = planner._target(task, 2.9)
+        self.assertEqual(closing['phase'], 'close')
+        self.assertEqual(closing['width_m'], .045)
+        np.testing.assert_allclose(closing['goal'], np.eye(4))
+        planner.observed_objects = {'box': Pose(3., [0., 0., 0.], [1.,0.,0.,0.])}
+        observation = ObjectObservation(planner.observed_objects['box'], (0., 0., 0.))
+        self.assertTrue(planner.at_grasp(task, observation))
+
+    def test_intercept_fails_if_pregrasp_arrival_misses_schedule(self):
+        planner, task = self._intercept()
+        task.approach_reached = False
+        planner.observed_objects = {'box': Pose(2.2, [0., 0., 0.], [1.,0.,0.,0.])}
+        planner.poses['left'][2, 3] = .3
+        command = planner._target(task, 2.2)
+        self.assertEqual(command['phase'], 'intercept')
+        self.assertEqual(task.failure_reason, 'PREGRASP_ARRIVAL_MISSED')
+
+    def test_intercept_fails_if_descent_misses_close_start(self):
+        planner, task = self._intercept()
+        task.approach_reached = True
+        task.descent_started = True
+        planner.observed_objects = {'box': Pose(2.8, [0., 0., 0.], [1.,0.,0.,0.])}
+        planner.poses['left'][2, 3] = .05
+        command = planner._target(task, 2.8)
+        self.assertEqual(command['phase'], 'descend')
+        self.assertEqual(task.failure_reason, 'DESCENT_NOT_COMPLETED')
 
     def test_grasp_candidates_keep_closing_axis_perpendicular_to_conveyor(self):
         class _Model:

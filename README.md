@@ -78,7 +78,7 @@ python main.py --case-dir results/live_source/robots_2 --config config.mrstorm.j
 ## 参数和统计
 
 - `mr_storm/configs/O.yml` 为原始代价及采样配置。`config.mrstorm.json` 中的 iterations、particles、horizon 分别覆盖迭代数（含冷启动）、候选数及预测步数，默认 5、80、20。姿态代价与位置代价分别对应 `pose_cfg.weight[0]` 和 `pose_cfg.weight[1]`；当前 `config.mrstorm_intercept_place_static.json` 将其覆盖为 `500` 和 `50`，启动日志中的 `MRSTORM_COST_CONFIG` 会打印最终值。详细计时使用 eager 模式。
-- 抓取目标中 TCP X 轴为手指闭合轴。候选朝向会过滤掉闭合轴沿传送带 `+Y` 方向的目标，使手指从物块两侧沿 X 方向闭合，不阻挡物块沿 Y 方向进入夹爪；静态等待位姿也使用垂直于传送带的抓取准备朝向。当前 `intercept_place_static` 将 `approach_height` 设为 60 mm：机器人先在名义抓取位姿上方 60 mm 的预抓取位姿接近。只有水平对准、朝向合格且 TCP 不低于预抓取安全高度时才开始下降，避免因仍需向上修正而卡在三维球形容差外。下降和 `close_duration` 内持续跟踪实际物块，闭爪完成后才确认抓取并转入抬升。
+- 抓取目标中 TCP X 轴为手指闭合轴。候选朝向会过滤掉闭合轴沿传送带 `+Y` 方向的目标，使手指从物块两侧沿 X 方向闭合，不阻挡物块沿 Y 方向进入夹爪；静态等待位姿也使用垂直于传送带的抓取准备朝向。`intercept_place_static` 采用 VNS 抓取时刻 `T` 的固定倒排时序：在 `T-descent_duration-close_duration` 前到达预测抓取位姿上方 `approach_height`（当前 60 mm），在 `T-close_duration` 前完成下降，并持续闭爪到 `T`。执行阶段不再用实际观测改写拦截目标；未按两个阶段截止时间到位会直接判定失败，避免超过 VNS 可达窗口后继续规划。实际观测只用于抓取确认、物理抬升和后续搬运。
 - `mr_storm.neighbor_pruning.mode` 可选 full、batched_full、distance、gnn。切换时固定机器人数量、seed 和采样预算。GNN 沿用原项目的参数初始化。
 - `mr_storm/configs/ur5.yml` 配套本场景的六轴 UR5 和 90 mm TCP 偏置。碰撞球采用原 UR5e 臂体近似加固定张开夹爪，共 32 个。模型未动态附着被抓方块。在线初始化会核对 cuRobo 与场景标定 FK。
 - `joint_trajectories.jsonl` 逐帧记录任务版本、目标、反馈 TCP、首步关节指令和 BEST 加速度预测序列，并额外记录夹爪指令宽度、实测宽度、物块高度及抬升证据。`planning_requests.jsonl` 和 `schedule.csv` 保存修订、取消和调度结果。

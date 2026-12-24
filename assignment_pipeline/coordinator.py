@@ -85,6 +85,8 @@ class AssignmentCoordinator:
                 reason = 'STATIC_PRIORITY_BUSY'
             elif self.ready[task.robot_id] > now+EPS or now+self.config.task_duration > self.config.deadline+EPS:
                 reason = 'ROBOT_BUSY_OR_DEADLINE'
+            elif not (task.window.start-EPS <= task.grasp_time <= task.window.end+EPS):
+                reason = 'GRASP_TIME_OUTSIDE_REACHABLE_WINDOW'
             elif self.config.grasp_offset == 0 and not is_reachable(frame.objects[task.object_id].pose.position,self.workspaces[task.robot_id]):
                 reason = 'ACTUAL_POSITION_NOT_REACHABLE'
             self.plan.pop(task_id)
