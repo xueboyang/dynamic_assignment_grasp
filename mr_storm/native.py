@@ -123,6 +123,10 @@ class NativeFleet:
             particle['cost']['pose_cfg']['weight'][0] = float(options['rotation_weight'])
         if 'position_weight' in options:
             particle['cost']['pose_cfg']['weight'][1] = float(options['position_weight'])
+        if 'rotation_alpha' in options:
+            particle['cost']['pose_cfg']['weight'][2] = float(options['rotation_alpha'])
+        if 'position_alpha' in options:
+            particle['cost']['pose_cfg']['weight'][3] = float(options['position_alpha'])
         if 'smooth_acc_weight' in options:
             particle['cost']['bound_cfg']['smooth_weight'][1] = float(options['smooth_acc_weight'])
         if 'stop_weight' in options:

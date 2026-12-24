@@ -26,8 +26,9 @@
       "cuda_events": true,
       "system_timing": true
     },
-    "rotation_weight": 50.0,
+    "rotation_weight": 150.0,
     "position_weight": 250.0,
+    "rotation_alpha": 10.0,
     "smooth_acc_weight": 8.0,
     "stop_weight": 15.0,
     "null_space_weight": 1.0,
