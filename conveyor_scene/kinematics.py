@@ -3,6 +3,12 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
+UR5_HOME = np.array([0., -1.57, 1.57, -1.57, -1.57, 0.])
+# Wrist rotation about tool Z keeps TCP position fixed and aligns the finger
+# closing axis perpendicular to conveyor +Y for both opposing arm bases.
+UR5_READY = UR5_HOME + np.array([0., 0., 0., 0., 0., np.pi/2])
+
+
 def transform(rotation, translation):
     t = np.eye(4)
     t[:3, :3] = rotation

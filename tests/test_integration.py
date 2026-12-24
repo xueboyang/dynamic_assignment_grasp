@@ -15,6 +15,8 @@ from assignment_pipeline.targets import TargetGenerator
 from assignment_pipeline.vns import VnsSession, decode_route, solve_schedule
 from assignment_pipeline.observations import read_observations
 from dynamic_grasp_toolkit import Pose
+from conveyor_scene.kinematics import SerialArm, UR5_READY, Limits
+from conveyor_scene.placement import CONVEYOR_DIRECTION
 
 
 WORKSPACE = dict(target_region=[[.1,-1,.1],[1.5,1,.5]],object_center_sphere_center=[.5,0,.2],radius=3.)
@@ -30,6 +32,17 @@ def frame(index, count=4, *, hz=50, shift_object=None, velocity=0.):
 
 
 class ReachabilityAndVNSTests(unittest.TestCase):
+    def test_initial_tcp_closing_axis_is_perpendicular_to_conveyor(self):
+        data = json.loads((Path(__file__).resolve().parents[1]/'conveyor_scene/demo_calibration.json')
+                          .read_text(encoding='utf-8'))
+        for arm in data['robots'].values():
+            model = SerialArm(arm['axes'], arm['points'], arm['home'], arm['q_ref'],
+                              Limits(**arm['joint_limits']))
+            pose = model.fk(UR5_READY)
+            self.assertAlmostEqual(float(pose[:3, 0] @ CONVEYOR_DIRECTION), 0., places=5)
+            np.testing.assert_allclose(np.abs(pose[:3, 2]), [0., 0., 1.], atol=5e-3)
+            self.assertLess(pose[2, 2], 0.)
+
     def test_nonmonotonic_curve_keeps_two_disconnected_windows(self):
         class Forecast:
             origin_time = 0.

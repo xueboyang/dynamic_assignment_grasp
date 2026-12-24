@@ -9,14 +9,13 @@ from isaacsim.core.utils.stage import add_reference_to_stage, get_current_stage
 from isaacsim.core.utils.types import ArticulationAction
 from dynamic_grasp_toolkit import Pose
 from . import UR5_ASSET
-from .kinematics import SerialArm, transform
+from .kinematics import SerialArm, UR5_READY, transform
 from .kinematics import Limits
 from .placement import BOX_SIZE, CONVEYOR_DIRECTION
 from .layout import build_layout, place_objects, build_placement_zones
 
 ARM_NAMES = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
              'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
-HOME = np.array([0., -1.57, 1.57, -1.57, -1.57, 0.])
 
 
 def world_matrix(prim):
@@ -154,8 +153,8 @@ class ArmUnit:
         """Called once after the shared World.reset initializes all robots."""
         self.arm_ids = np.array([self.robot.get_dof_index(n) for n in ARM_NAMES])
         self.finger_ids = np.array([self.robot.get_dof_index(n+'_finger_joint') for n in ['left', 'right']])
-        self.robot.set_joint_positions(HOME, joint_indices=self.arm_ids)
-        self.command(HOME, np.zeros(6))
+        self.robot.set_joint_positions(UR5_READY, joint_indices=self.arm_ids)
+        self.command(UR5_READY, np.zeros(6))
         self.set_width(0.09)
         # Read actual authored limits; UR5 drive maxVelocity alone is insufficient
         # to specify acceleration and jerk, which are explicit planning settings.
