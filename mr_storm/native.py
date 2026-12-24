@@ -123,6 +123,12 @@ class NativeFleet:
             particle['cost']['pose_cfg']['weight'][0] = float(options['rotation_weight'])
         if 'position_weight' in options:
             particle['cost']['pose_cfg']['weight'][1] = float(options['position_weight'])
+        if 'smooth_acc_weight' in options:
+            particle['cost']['bound_cfg']['smooth_weight'][1] = float(options['smooth_acc_weight'])
+        if 'stop_weight' in options:
+            particle['cost']['stop_cfg']['weight'] = float(options['stop_weight'])
+        if 'null_space_weight' in options:
+            particle['cost']['bound_cfg']['null_space_weight'][0] = float(options['null_space_weight'])
         if 'wta_trust' in options:
             dynamic['wta_trust'] = float(options['wta_trust'])
         if self.static_avoidance:
@@ -130,6 +136,9 @@ class NativeFleet:
         if 'safety_margin' in options:
             dynamic['safety_margin'] = float(options['safety_margin'])
         self.effective_cost_options = dict(pose_weight=list(particle['cost']['pose_cfg']['weight']),
+                                           smooth_acc_weight=particle['cost']['bound_cfg']['smooth_weight'][1],
+                                           stop_weight=particle['cost']['stop_cfg']['weight'],
+                                           null_space_weight=particle['cost']['bound_cfg']['null_space_weight'][0],
                                            wta_trust=dynamic['wta_trust'],
                                            safety_margin=dynamic['safety_margin'],
                                            prior_rule=dynamic['prior_rule'],
@@ -270,13 +279,19 @@ class NativeFleet:
         goal = Pose.from_list(pose_list(target['goal']), planner.solver.tensor_args)
         deadline_metadata = {}
         if name in self.deadline_costs:
-            remaining = target['grasp_time_remaining_s'] if target['phase'] in ('descend', 'intercept') else None
+            if target['phase'] == 'intercept':
+                remaining = target.get('pregrasp_time_remaining_s', target.get('grasp_time_remaining_s'))
+            elif target['phase'] == 'descend':
+                remaining = target['grasp_time_remaining_s']
+            else:
+                remaining = None
             details = self.deadline_costs[name].set_remaining_time(
                 remaining, self.intercept_clearance_m if target['phase']=='intercept' else 0.,
                 self.intercept_clearance_weight)
             if details is not None:
                 deadline_metadata['descent_deadline'] = dict(
-                    grasp_time_remaining_s=remaining, **details)
+                    grasp_time_remaining_s=target['grasp_time_remaining_s'],
+                    phase_time_remaining_s=remaining, **details)
         input_ms = (perf_counter()-started)*1000
         begin_ns = perf_counter_ns()
         action = planner.yield_action({planner.ee_link_name: goal})

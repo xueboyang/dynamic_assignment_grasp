@@ -56,11 +56,17 @@ def validate(config, options, hz):
             if (not isinstance(value, (int, float)) or isinstance(value, bool)
                     or not math.isfinite(value) or value < 0):
                 raise ValueError(f'{key} must be finite and nonnegative')
-    for key in ('rotation_weight', 'position_weight', 'wta_trust'):
+    for key in ('rotation_weight', 'position_weight', 'wta_trust',
+                'smooth_acc_weight', 'stop_weight', 'null_space_weight'):
         if key in options:
             value = options[key]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
                 raise ValueError(f'{key} must be a finite nonnegative number')
+    for key in ('pregrasp_tolerance_m', 'pregrasp_tolerance_rad'):
+        if key in options:
+            value = options[key]
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f'{key} must be a finite positive number')
     if 'safety_margin' in options:
         margin = options['safety_margin']
         if not isinstance(margin, (int, float)) or isinstance(margin, bool) or not math.isfinite(margin) or margin <= 0:
@@ -245,9 +251,11 @@ class GraspPlanner:
         goal[:3, :3] = (observed.rotation * predicted.inv()).as_matrix() @ goal[:3, :3]
         return goal
 
-    def _pose_reached(self, robot_id, goal):
+    def _pose_reached(self, robot_id, goal, *, position_tol=None, rotation_tol=None):
         position, rotation = errors(self.poses[robot_id], goal)
-        return position <= self.options['grasp_tolerance_m'] and rotation <= self.options['grasp_tolerance_rad']
+        pos_limit = self.options['grasp_tolerance_m'] if position_tol is None else position_tol
+        rot_limit = self.options['grasp_tolerance_rad'] if rotation_tol is None else rotation_tol
+        return position <= pos_limit and rotation <= rot_limit
 
     def _latest_close(self, task):
         if getattr(self, 'requires_placement', False):
@@ -345,7 +353,9 @@ class GraspPlanner:
             phase, goal = 'intercept', pregrasp
         elif now+1e-6 < close_start:
             if not getattr(task, 'descent_started', False):
-                if not self._pose_reached(task.robot_id, pregrasp):
+                pre_pos_tol = self.options.get('pregrasp_tolerance_m', self.options['grasp_tolerance_m'])
+                pre_rot_tol = self.options.get('pregrasp_tolerance_rad', self.options['grasp_tolerance_rad'])
+                if not self._pose_reached(task.robot_id, pregrasp, position_tol=pre_pos_tol, rotation_tol=pre_rot_tol):
                     task.approach_reached = False
                     task.failure_reason = 'PREGRASP_ARRIVAL_MISSED'
                 else:
