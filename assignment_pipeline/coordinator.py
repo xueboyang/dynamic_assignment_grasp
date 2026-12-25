@@ -148,7 +148,8 @@ class AssignmentCoordinator:
                          if pair[1] == robot and pair in pair_distances and any(span.end+EPS >= earliest for span in spans)]
                 if dists:
                     best_dist[robot] = min(dists)
-            order.sort(key=lambda r: (best_dist.get(r, float('inf')), order.index(r)))
+            rank = {r: idx for idx, r in enumerate(order)}
+            order.sort(key=lambda r: (best_dist.get(r, float('inf')), rank[r]))
         for robot in order:
             if robot in blocked:
                 continue
