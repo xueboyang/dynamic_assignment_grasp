@@ -489,7 +489,7 @@ class GraspPlanner:
         if jaw_captured and rise >= required_rise-1e-6:
             self.physical_lift_candidates.add(task_id)
 
-    def _transit_waypoint(self, name, goal):
+    def _transit_waypoint(self, name, goal, *, r_min=.38, r_max=.48, z_min=.36):
         """Insert a high lateral midpoint when swinging >105 deg across the robot base."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
             return goal
@@ -516,12 +516,19 @@ class GraspPlanner:
             bisector = cand_a if cand_a[1] >= cand_b[1] else cand_b
         else:
             bisector = bisector / float(np.linalg.norm(bisector))
-        r_mid = float(np.clip(.5*(r_cur + r_goal), .38, .48))
-        z_mid = float(np.clip(max(cur_local[2], goal_local[2], .36), .36, .46))
+        r_mid = float(np.clip(.5*(r_cur + r_goal), r_min, r_max))
+        z_mid = float(np.clip(max(cur_local[2], goal_local[2], z_min), z_min, max(z_min + .10, .46)))
         mid_local = np.array([bisector[0]*r_mid, bisector[1]*r_mid, z_mid, 1.])
         waypoint = goal.copy()
         waypoint[:3, 3] = (base @ mid_local)[:3]
         return waypoint
+
+    def _symmetric_home(self, name, model):
+        """Pick the 0/180-deg Z-symmetric home pose closest in yaw to avoid 180-deg wrist unwind."""
+        home = model.home.copy()
+        flipped = home.copy()
+        flipped[:3, :2] *= -1.
+        return home if errors(self.poses[name], home)[1] <= errors(self.poses[name], flipped)[1] else flipped
 
     def _avoid_goal(self, name, commands):
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'models', {}):
@@ -587,10 +594,11 @@ class GraspPlanner:
             for name, model in self.models.items():
                 if name in commands or name not in self.poses:
                     continue
-                home_pos_err, home_rot_err = errors(self.poses[name], model.home)
-                if home_pos_err <= .03 and home_rot_err <= .15:
+                home_goal = self._symmetric_home(name, model)
+                home_pos_err, home_rot_err = errors(self.poses[name], home_goal)
+                if home_pos_err <= .04 and home_rot_err <= .25:
                     continue
-                goal = self._transit_waypoint(name, model.home)
+                goal = self._transit_waypoint(name, home_goal, r_min=.44, r_max=.52, z_min=.40)
                 position, rotation = errors(self.poses[name], goal)
                 commands[name] = dict(goal=goal, phase='return_home', position_error_m=max(position, .5),
                                       rotation_error_rad=rotation, task_id='home_'+name, object_id=None,
