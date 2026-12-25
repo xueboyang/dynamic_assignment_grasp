@@ -524,11 +524,16 @@ class GraspPlanner:
         return waypoint
 
     def _symmetric_home(self, name, model):
-        """Pick the 0/180-deg Z-symmetric home pose closest in yaw to avoid 180-deg wrist unwind."""
-        home = model.home.copy()
-        flipped = home.copy()
-        flipped[:3, :2] *= -1.
-        return home if errors(self.poses[name], home)[1] <= errors(self.poses[name], flipped)[1] else flipped
+        """Pick the closest {0, 90, 180, 270}-deg Z-symmetric home pose to avoid unnecessary wrist unwind."""
+        home = model.home
+        candidates = []
+        for angle in (0., .5*np.pi, np.pi, 1.5*np.pi):
+            c, s = float(np.cos(angle)), float(np.sin(angle))
+            rot_z = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
+            pose = home.copy()
+            pose[:3, :3] = home[:3, :3] @ rot_z
+            candidates.append(pose)
+        return min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
 
     def _avoid_goal(self, name, commands):
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'models', {}):

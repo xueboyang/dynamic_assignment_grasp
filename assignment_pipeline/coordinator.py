@@ -195,6 +195,7 @@ class AssignmentCoordinator:
                 result.events.append(dict(event='STATIC_PRIORITY_GRANTED', task_id=task_id,
                                           robot_id=task.robot_id, time=now))
         for task_id,task in list(self.active.items()):
+            requires_placement = getattr(self.planner, 'requires_placement', False)
             if (self.planner is not None and not task.grasp_checked
                     and task.object_id not in frame.objects):
                 task.failure_reason = 'OBJECT_OBSERVATION_LOST'
@@ -207,14 +208,13 @@ class AssignmentCoordinator:
                     task.grasp_checked = True
                     task.grasp_confirmed = confirmed
                     if confirmed:
-                        if not getattr(self.planner, 'requires_placement', False):
+                        if not requires_placement:
                             self.picked.add(task.object_id)
                         result.events.append(dict(event='GEOMETRIC_GRASP_CONFIRMED_IN_REPLAY',task_id=task_id,time=now))
                     else:
                         task.failure_reason = 'TCP_MISSED_INTERCEPTION'
 
-            if (task.failure_reason is None and task.grasp_confirmed
-                    and getattr(self.planner, 'requires_placement', False)):
+            if task.failure_reason is None and task.grasp_confirmed and requires_placement:
                 placed = self.planner.after_grasp(task, frame.objects.get(task.object_id), now)
                 if placed is True:
                     task.placement_confirmed = True
@@ -224,11 +224,30 @@ class AssignmentCoordinator:
                     self.ready[task.robot_id] = task.reserved_until
                     result.events.append(dict(event='PHYSICAL_PLACEMENT_CONFIRMED', task_id=task_id,
                                               robot_id=task.robot_id, object_id=task.object_id, time=now))
-                elif placed is False or now+EPS >= task.finish_time:
+                elif placed is False or now+EPS >= self.config.deadline:
                     task.failure_reason = task.failure_reason or 'PLACEMENT_NOT_COMPLETED'
+                elif now+EPS >= task.finish_time:
+                    task.finish_time = min(self.config.deadline, now+1./self.hz)
+                    task.reserved_until = task.finish_time+self.config.post_task_wait
+                    if task.reserved_until > self.ready[task.robot_id]+EPS:
+                        self.ready[task.robot_id] = task.reserved_until
+                        if any(queued.robot_id == task.robot_id and queued.start_time < task.reserved_until-EPS
+                               for queued in self.plan.values()):
+                            self.external_rejection = True
 
-            if task.failure_reason is None and now+EPS >= task.finish_time and not task.grasp_confirmed:
-                task.failure_reason = 'TCP_MISSED_INTERCEPTION'
+            if task.failure_reason is None and not task.grasp_confirmed:
+                grasp_deadline = (min(task.window.end, self.config.deadline)
+                                  if requires_placement else task.finish_time)
+                if now+EPS >= grasp_deadline:
+                    task.failure_reason = 'TCP_MISSED_INTERCEPTION'
+                elif requires_placement and now+EPS >= task.finish_time:
+                    task.finish_time = min(grasp_deadline, now+1./self.hz)
+                    task.reserved_until = task.finish_time+self.config.post_task_wait
+                    if task.reserved_until > self.ready[task.robot_id]+EPS:
+                        self.ready[task.robot_id] = task.reserved_until
+                        if any(queued.robot_id == task.robot_id and queued.start_time < task.reserved_until-EPS
+                               for queued in self.plan.values()):
+                            self.external_rejection = True
 
             if task.failure_reason is not None:
                 # A failed attempt releases the arm and the object immediately.
@@ -242,7 +261,7 @@ class AssignmentCoordinator:
                 self.external_rejection = True
                 result.events.append(dict(event='GRASP_FAILED_IN_REPLAY', task_id=task_id,
                                           time=now, reason=task.failure_reason))
-            elif now+EPS >= task.finish_time:
+            elif task.placement_confirmed if requires_placement else now+EPS >= task.finish_time:
                 task.status = 'FINISHED_IN_REPLAY'
             else:
                 continue
