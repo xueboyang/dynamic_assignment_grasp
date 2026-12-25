@@ -62,8 +62,8 @@ def validate(config, options, hz):
             value = options[key]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
                 raise ValueError(f'{key} must be a finite nonnegative number')
-    for key in ('pregrasp_tolerance_m', 'pregrasp_tolerance_rad', 'rotation_alpha', 'position_alpha',
-                'primitive_collision_activation_distance'):
+    for key in ('pregrasp_tolerance_m', 'pregrasp_tolerance_rad', 'pregrasp_jaw_lateral_tolerance_m',
+                'rotation_alpha', 'position_alpha', 'primitive_collision_activation_distance'):
         if key in options:
             value = options[key]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
@@ -359,7 +359,10 @@ class GraspPlanner:
             if not getattr(task, 'descent_started', False):
                 pre_pos_tol = self.options.get('pregrasp_tolerance_m', self.options['grasp_tolerance_m'])
                 pre_rot_tol = self.options.get('pregrasp_tolerance_rad', self.options['grasp_tolerance_rad'])
-                if not self._pose_reached(task.robot_id, pregrasp, position_tol=pre_pos_tol, rotation_tol=pre_rot_tol):
+                jaw_lat_tol = self.options.get('pregrasp_jaw_lateral_tolerance_m', .015)
+                jaw_lat_err = abs(float(np.dot(self.poses[task.robot_id][:3, 3]-pregrasp[:3, 3], pregrasp[:3, 0])))
+                if (not self._pose_reached(task.robot_id, pregrasp, position_tol=pre_pos_tol, rotation_tol=pre_rot_tol)
+                        or jaw_lat_err > jaw_lat_tol):
                     task.approach_reached = False
                     task.failure_reason = 'PREGRASP_ARRIVAL_MISSED'
                 else:

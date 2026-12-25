@@ -17,8 +17,9 @@
     "close_duration": 0.2,
     "grasp_tolerance_m": 0.025,
     "grasp_tolerance_rad": 0.2,
-    "pregrasp_tolerance_m": 0.045,
-    "pregrasp_tolerance_rad": 0.25,
+    "pregrasp_tolerance_m": 0.03,
+    "pregrasp_tolerance_rad": 0.18,
+    "pregrasp_jaw_lateral_tolerance_m": 0.015,
     "profiling": {
       "enabled": true,
       "warmup_steps": 10,
@@ -27,12 +28,12 @@
       "system_timing": true
     },
     "rotation_weight": 150.0,
-    "position_weight": 250.0,
+    "position_weight": 320.0,
     "rotation_alpha": 10.0,
     "smooth_acc_weight": 8.0,
-    "stop_weight": 5.0,
+    "stop_weight": 12.0,
     "null_space_weight": 1.0,
-    "primitive_collision_activation_distance": 0.01,
+    "primitive_collision_activation_distance": 0.004,
     "wta_trust": 1.0,
     "safety_margin": 0.02,
     "descent_deadline": {
