@@ -46,21 +46,41 @@ def perpendicular_jaw_orientations(conveyor_direction=(0., 1., 0.)):
     return tuple(result)
 
 
+def _axis_blocked(origin_xy, axis_xy, perp_xy, neighbors, axial_clearance, lateral_clearance):
+    if not neighbors:
+        return False
+    for pos in neighbors:
+        rel = np.asarray(pos, dtype=float)[:2] - origin_xy
+        if abs(float(np.dot(rel, axis_xy))) < axial_clearance and abs(float(np.dot(rel, perp_xy))) < lateral_clearance:
+            return True
+    return False
+
+
 def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *, direct=False,
-                     conveyor_direction=(0., 1., 0.), jaw_alignment_tolerance=.1):
+                     conveyor_direction=(0., 1., 0.), jaw_alignment_tolerance=.1,
+                     neighbor_positions=None, side_clearance_m=.12):
     original = np.asarray(item['selected_target']['tcp_transform'], dtype=float)
     initial_rotation = model.fk(q0)[:3, :3]
     motion = np.asarray(conveyor_direction, dtype=float)
     motion /= np.linalg.norm(motion)
+    motion_xy = motion[:2]
+    perp_xy = np.array([-motion_xy[1], motion_xy[0]], dtype=float)
+    origin_xy = original[:2, 3]
+    perp_blocked = _axis_blocked(origin_xy, perp_xy, motion_xy, neighbor_positions, side_clearance_m, .08)
+    para_blocked = _axis_blocked(origin_xy, motion_xy, perp_xy, neighbor_positions, side_clearance_m, .08)
+    prefer_parallel = perp_blocked and not para_blocked
     valid = []
     configs = []
     for yaw in (0, 90, -90, 180):
         target = original.copy()
         target[:3, :3] = original[:3, :3] @ Rotation.from_euler('z', yaw, degrees=True).as_matrix()
-        # TCP X is the finger closing axis. Keep the jaw corridor open along
-        # conveyor motion so a closing finger cannot block the advancing cube.
+        # TCP X is the finger closing axis. Normally keep the jaw corridor open
+        # along conveyor motion; rotate 90 deg when a side-by-side neighbor blocks ±X.
         alignment = abs(float(np.dot(target[:3, 0], motion)))
-        if alignment > jaw_alignment_tolerance:
+        if prefer_parallel:
+            if alignment < 1.-jaw_alignment_tolerance:
+                continue
+        elif alignment > jaw_alignment_tolerance:
             continue
         pregrasp = target.copy()
         pregrasp[2, 3] += approach_height

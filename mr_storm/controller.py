@@ -192,10 +192,21 @@ class GraspPlanner:
             if window is not None and not (window[0]-1e-6 <= item['grasp_time'] <= window[1]+1e-6):
                 rejected.append(dict(task_id=task_id, reason='GRASP_TIME_OUTSIDE_REACHABLE_WINDOW'))
                 continue
+            neighbors = []
+            target_obs = self.observed_objects.get(item['object_id'])
+            target_pred = np.asarray(item['selected_target']['object_position_m'], dtype=float)
+            if target_obs is not None:
+                delta = target_pred - target_obs.position
+                for other_id, other_obs in self.observed_objects.items():
+                    if other_id == item['object_id']:
+                        continue
+                    if float(np.linalg.norm(other_obs.position[:2]-target_obs.position[:2])) <= .35:
+                        neighbors.append(other_obs.position + delta)
             options = grasp_candidates(item, self.models[name], self.states[name][0],
                                        self.options['approach_height'], self.options['lift_height'],
                                        self.fleet.target_spheres, direct=False,
-                                       conveyor_direction=CONVEYOR_DIRECTION)
+                                       conveyor_direction=CONVEYOR_DIRECTION,
+                                       neighbor_positions=neighbors)
             if not options:
                 rejected.append(dict(task_id=task_id, reason='IK_UNREACHABLE'))
                 self.failed_pairs[item['object_id'], name] = now+self.retry_delay
@@ -372,9 +383,15 @@ class GraspPlanner:
                 else:
                     task.approach_reached = True
                     task.descent_started = True
+            if task.failure_reason is None and close_start-now <= .25 and self._pose_reached(task.robot_id, low_goal):
+                task.descent_reached = True
             phase = 'intercept' if task.failure_reason is not None else 'descend'
             goal = pregrasp if task.failure_reason is not None else low_goal
-        elif task.descent_started and self._pose_reached(task.robot_id, low_goal):
+        elif task.descent_started and (
+                self._pose_reached(task.robot_id, low_goal)
+                or (getattr(task, 'descent_reached', False)
+                    and self._pose_reached(task.robot_id, low_goal,
+                                           position_tol=self.options['grasp_tolerance_m']+.006))):
             phase, goal = 'close', low_goal
         else:
             task.failure_reason = 'DESCENT_NOT_COMPLETED'

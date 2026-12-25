@@ -288,7 +288,8 @@ class NativeFleet:
         deadline_metadata = {}
         if name in self.deadline_costs:
             if target['phase'] == 'intercept':
-                remaining = target.get('pregrasp_time_remaining_s', target.get('grasp_time_remaining_s'))
+                remaining = (target.get('pregrasp_time_remaining_s', target.get('grasp_time_remaining_s'))
+                             if self.intercept_clearance_weight > 0. else None)
             elif target['phase'] == 'descend':
                 remaining = (target['latest_close_remaining_s']
                              if 'pregrasp_time_remaining_s' in target
