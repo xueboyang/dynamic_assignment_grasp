@@ -1,7 +1,7 @@
 {
   "prediction_horizon": 3.6,
   "task_duration": 7.0,
-  "grasp_offset": 3.0,
+  "grasp_offset": 3.1,
   "planning_lead": 0.2,
   "mr_storm": {
     "planning_mode": "sync",
@@ -12,8 +12,8 @@
     "particles": 80,
     "horizon": 20,
     "lift_height": 0.1,
-    "approach_height": 0.05,
-    "descent_duration": 0.8,
+    "approach_height": 0.045,
+    "descent_duration": 0.6,
     "close_duration": 0.2,
     "grasp_tolerance_m": 0.025,
     "grasp_tolerance_rad": 0.2,
@@ -30,7 +30,7 @@
     "position_weight": 250.0,
     "rotation_alpha": 10.0,
     "smooth_acc_weight": 8.0,
-    "stop_weight": 15.0,
+    "stop_weight": 5.0,
     "null_space_weight": 1.0,
     "primitive_collision_activation_distance": 0.01,
     "wta_trust": 1.0,

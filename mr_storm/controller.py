@@ -107,6 +107,8 @@ class GraspPlanner:
         self.static_wait_avoidance = bool(priority_order and options.get('static_wait_avoidance', True))
         self.options['static_wait_avoidance'] = self.static_wait_avoidance
         self.wait_goals = {}
+        self.bases = {}
+        self.active_avoid_goals = {}
         self.last_observation_wall = None
         self.observation_dt = 1/hz
         self.command_keys = {}
@@ -126,11 +128,12 @@ class GraspPlanner:
             required = {'axes', 'points', 'home', 'q_ref', 'joint_limits', 'base_pose'}
             if required - data.keys():
                 raise ValueError(f'{name}: missing calibration fields {sorted(required-data.keys())}')
+            self.bases[name] = np.array(data['base_pose'], float)
             model = SerialArm(data['axes'], data['points'], data['home'], data['q_ref'],
                               Limits(**data['joint_limits']))
             self.models[name] = model
             if self.static_wait_avoidance:
-                position = (np.array(data['base_pose']) @ np.array([.20, -.35, .38, 1.]))[:3]
+                position = (self.bases[name] @ np.array([.22, -.18, .38, 1.]))[:3]
                 ready = []
                 for orientation in perpendicular_jaw_orientations(CONVEYOR_DIRECTION):
                     goal = np.eye(4)
@@ -449,6 +452,36 @@ class GraspPlanner:
         if jaw_captured and rise >= required_rise-1e-6:
             self.physical_lift_candidates.add(task_id)
 
+    def _avoid_goal(self, name, commands):
+        if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'models', {}):
+            return self.wait_goals[name]
+        active_key = tuple(sorted((k, v['task_id']) for k, v in commands.items() if v.get('priority_role') != 'yield'))
+        cache = getattr(self, 'active_avoid_goals', None)
+        if cache is not None and name in cache and cache[name][0] == active_key:
+            return cache[name][1]
+        base = self.bases[name]
+        inv_base = np.linalg.inv(base)
+        cur_local = (inv_base @ np.r_[self.poses[name][:3, 3], 1.])[:3]
+        x_local = float(np.clip(min(cur_local[0], .24), .20, .26))
+        y_local = float(np.clip(cur_local[1], -.20, .20))
+        for other, command in commands.items():
+            if other == name or command.get('priority_role') == 'yield':
+                continue
+            goal_local = (inv_base @ np.r_[command['goal'][:3, 3], 1.])[:3]
+            if abs(goal_local[0]-x_local) < .35 and abs(goal_local[1]-y_local) < .20:
+                direction = 1. if y_local >= goal_local[1] else -1.
+                y_local = float(np.clip(goal_local[1]+direction*.20, -.25, .25))
+        z_local = float(np.clip(max(cur_local[2], .38), .38, .44))
+        goal = self.wait_goals[name].copy()
+        goal[:3, 3] = (base @ np.r_[x_local, y_local, z_local, 1.])[:3]
+        try:
+            self.models[name].ik(goal, self.states[name][0])
+        except ValueError:
+            goal = self.wait_goals[name]
+        if cache is not None:
+            cache[name] = (active_key, goal)
+        return goal
+
     def control(self, frame, active, result):
         commands = {}
         for task in active.values():
@@ -464,10 +497,12 @@ class GraspPlanner:
             if task.failure_reason is None:
                 commands[task.robot_id] = command
         if getattr(self, 'static_wait_avoidance', False) and commands:
-            for name, goal in self.wait_goals.items():
+            for name in self.wait_goals:
                 if name in commands:
                     commands[name]['priority_role'] = 'task'
+                    getattr(self, 'active_avoid_goals', {}).pop(name, None)
                     continue
+                goal = self._avoid_goal(name, commands)
                 position, rotation = errors(self.poses[name], goal)
                 commands[name] = dict(goal=goal, phase='avoid', position_error_m=position,
                                       rotation_error_rad=rotation, task_id='standby_'+name, object_id=None,
