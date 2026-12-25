@@ -46,6 +46,7 @@ class PipelineConfig:
     grasp_height_offset: float = .005  # m，[0,+∞)；依物块、夹爪及TCP定义标定，不是接近距离。
     max_grasp_tilt: float = math.pi/2  # rad，[0,pi/2]；只允许TCP接近轴向下或水平。
     assume_upright: bool = False  # bool；True仅为缺失姿态时显式假设单位旋转。
+    priority_mode: str | None = None  # 枚举：dynamic / static；null时按static_priority_order决定。
     static_priority_order: tuple[str, ...] | str = ()
     static_priority_conflict_radius_m: float | None = None
     vns: VNSConfig = field(default_factory=VNSConfig)
@@ -78,6 +79,8 @@ class PipelineConfig:
             raise ValueError('Pool and candidate counts must be positive')
         if self.rls_update_interval is not None and (not math.isfinite(self.rls_update_interval) or self.rls_update_interval <= 0):
             raise ValueError('RLS update interval must be positive or null/auto')
+        if self.priority_mode not in (None, 'dynamic', 'static'):
+            raise ValueError("priority_mode must be 'dynamic', 'static', or null")
         if (self.static_priority_conflict_radius_m is not None
                 and (not math.isfinite(self.static_priority_conflict_radius_m) or self.static_priority_conflict_radius_m <= 0)):
             raise ValueError('static_priority_conflict_radius_m must be positive or null')
@@ -101,10 +104,19 @@ class PipelineConfig:
             if self.rls_update_interval*hz < 1-1e-7 or abs(self.rls_update_interval*hz-round(self.rls_update_interval*hz)) > 1e-7:
                 raise ValueError('RLS interval must be an integer multiple of the actual observation interval; use auto for 30Hz')
 
+    def uses_static_priority(self):
+        if self.priority_mode == 'dynamic':
+            return False
+        if self.priority_mode == 'static':
+            return True
+        return bool(self.static_priority_order)
+
     def resolve_static_priority_order(self, robot_names):
         """Return this scenario's complete robot cycle; 'auto' follows layout order."""
         names = tuple(robot_names)
-        if self.static_priority_order == 'auto':
+        if self.priority_mode == 'dynamic':
+            return ()
+        if self.static_priority_order == 'auto' or (self.priority_mode == 'static' and not self.static_priority_order):
             return names
         if isinstance(self.static_priority_order, str):
             raise ValueError("static_priority_order must be 'auto' or a list of robot names")

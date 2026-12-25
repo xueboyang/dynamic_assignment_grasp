@@ -48,7 +48,8 @@
     "intercept_clearance_weight": 0.0
   },
   "pool_batch_size": 1,
+  "priority_mode": "static",
   "static_priority_order": "auto",
-  "static_priority_conflict_radius_m": 1.45,
+  "static_priority_conflict_radius_m": 1.18,
   "deadline": 25.0
 }

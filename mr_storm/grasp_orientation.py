@@ -58,7 +58,7 @@ def _axis_blocked(origin_xy, axis_xy, perp_xy, neighbors, axial_clearance, later
 
 def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *, direct=False,
                      conveyor_direction=(0., 1., 0.), jaw_alignment_tolerance=.1,
-                     neighbor_positions=None, side_clearance_m=.12):
+                     neighbor_positions=None, side_clearance_m=.18, side_lateral_m=.12):
     original = np.asarray(item['selected_target']['tcp_transform'], dtype=float)
     initial_rotation = model.fk(q0)[:3, :3]
     motion = np.asarray(conveyor_direction, dtype=float)
@@ -66,8 +66,8 @@ def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *
     motion_xy = motion[:2]
     perp_xy = np.array([-motion_xy[1], motion_xy[0]], dtype=float)
     origin_xy = original[:2, 3]
-    perp_blocked = _axis_blocked(origin_xy, perp_xy, motion_xy, neighbor_positions, side_clearance_m, .08)
-    para_blocked = _axis_blocked(origin_xy, motion_xy, perp_xy, neighbor_positions, side_clearance_m, .08)
+    perp_blocked = _axis_blocked(origin_xy, perp_xy, motion_xy, neighbor_positions, side_clearance_m, side_lateral_m)
+    para_blocked = _axis_blocked(origin_xy, motion_xy, perp_xy, neighbor_positions, .16, .10)
     prefer_parallel = perp_blocked and not para_blocked
     valid = []
     configs = []

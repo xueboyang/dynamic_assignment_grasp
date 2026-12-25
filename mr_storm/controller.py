@@ -27,7 +27,7 @@ def errors(actual, goal):
 
 
 def validate(config, options, hz):
-    if config.static_priority_order and options.get('planning_mode', 'sync') != 'sync':
+    if config.uses_static_priority() and options.get('planning_mode', 'sync') != 'sync':
         raise ValueError('Static priority experiments require synchronous planning')
     if options.get('planning_mode', 'sync') not in ('sync', 'async'):
         raise ValueError('planning_mode must be sync or async')
@@ -200,7 +200,7 @@ class GraspPlanner:
                 for other_id, other_obs in self.observed_objects.items():
                     if other_id == item['object_id']:
                         continue
-                    if float(np.linalg.norm(other_obs.position[:2]-target_obs.position[:2])) <= .35:
+                    if float(np.linalg.norm(other_obs.position[:2]-target_obs.position[:2])) <= .45:
                         neighbors.append(other_obs.position + delta)
             options = grasp_candidates(item, self.models[name], self.states[name][0],
                                        self.options['approach_height'], self.options['lift_height'],

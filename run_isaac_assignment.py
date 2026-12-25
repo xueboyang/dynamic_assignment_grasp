@@ -237,6 +237,7 @@ def main():
     parser.add_argument('--robot-usd',help='Optional bare UR5 with matching TCP kinematics. The scene mounts its own gripper.')
     parser.add_argument('--warp-cache-dir',type=Path,help='Per-run workspace cache by default; no existing user cache is modified')
     parser.add_argument('--config',type=Path)
+    parser.add_argument('--priority-mode', choices=['dynamic', 'static'], help='Priority mode; overrides JSON (dynamic or static)')
     parser.add_argument('--planning-mode', choices=['sync', 'async'], help='MR-STORM coordination mode; overrides JSON')
     parser.add_argument('--neighbor-pruning', choices=['full', 'batched_full', 'distance', 'gnn'], help='Override MR-STORM neighbor mode')
     parser.add_argument('--predictor',choices=['ar_rls_average','ar_rls_linear'])
@@ -264,7 +265,7 @@ def main():
     for count in args.robots:
         build_layout(count)  # validate presets before starting a costly SDK app
     values = json.loads(args.config.read_text(encoding='utf-8-sig')) if args.config else {}
-    for name in ['predictor','update_interval','prediction_horizon','reachability_step','tcp_interval','max_tcp_candidates']:
+    for name in ['priority_mode','predictor','update_interval','prediction_horizon','reachability_step','tcp_interval','max_tcp_candidates']:
         if getattr(args,name) is not None:
             values[name] = getattr(args,name)
     args.planner_options = values.pop('mr_storm', None)

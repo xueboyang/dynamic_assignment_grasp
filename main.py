@@ -21,6 +21,7 @@ def main():
     source.add_argument('--demo',action='store_true',help='Default when no input is specified')
     parser.add_argument('--output-dir',type=Path,default=Path(__file__).resolve().parent/'results/demo')
     parser.add_argument('--config',type=Path)
+    parser.add_argument('--priority-mode', choices=['dynamic', 'static'], help='Priority mode; overrides JSON (dynamic or static)')
     parser.add_argument('--planning-mode', choices=['sync', 'async'], help='MR-STORM coordination mode; overrides JSON')
     parser.add_argument('--neighbor-pruning', choices=['full', 'batched_full', 'distance', 'gnn'], help='Override MR-STORM neighbor mode')
     parser.add_argument('--predictor',choices=['ar_rls_average','ar_rls_linear'])
@@ -36,7 +37,7 @@ def main():
     parser.add_argument('--limit-cases',type=int,default=None,help='Integer >=1, or omit to run all indexed cases.')
     args = parser.parse_args()
     values = json.loads(args.config.read_text(encoding='utf-8-sig')) if args.config else {}
-    for key in ['predictor','prediction_horizon','reachability_step','update_interval','tcp_interval','max_tcp_candidates','grasp_mode','grasp_offset']:
+    for key in ['priority_mode','predictor','prediction_horizon','reachability_step','update_interval','tcp_interval','max_tcp_candidates','grasp_mode','grasp_offset']:
         if getattr(args,key) is not None:
             values[key] = getattr(args,key)
     if args.assume_upright:

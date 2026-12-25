@@ -149,7 +149,7 @@ class AssignmentCoordinator:
                 if dists:
                     best_dist[robot] = min(dists)
             rank = {r: idx for idx, r in enumerate(order)}
-            order.sort(key=lambda r: (best_dist.get(r, float('inf')), rank[r]))
+            order.sort(key=lambda r: (round(best_dist.get(r, float('inf'))/.10) if r in best_dist else 10**9, rank[r]))
         for robot in order:
             if robot in blocked:
                 continue

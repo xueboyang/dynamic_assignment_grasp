@@ -51,7 +51,8 @@
     "static_priority_collision_ratio": 3.0,
     "intercept_clearance_weight": 0.0
   },
+  "priority_mode": "dynamic",
   "static_priority_order": "auto",
-  "static_priority_conflict_radius_m": 1.45,
-  "deadline": 35.0
+  "static_priority_conflict_radius_m": 1.18,
+  "deadline": 45.0
 }
