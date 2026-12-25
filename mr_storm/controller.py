@@ -371,7 +371,7 @@ class GraspPlanner:
             if phase == 'lift':
                 goal = state.lift_goal
             elif phase == 'transfer' and state.pre_place_goal is not None and not state.pre_place_reached:
-                goal = state.pre_place_goal
+                goal = self._transit_waypoint(task.robot_id, state.pre_place_goal)
             else:
                 goal = state.release_goal
         elif task.close_started_at is not None:
@@ -380,7 +380,8 @@ class GraspPlanner:
         elif now+1e-6 < descent_start:
             # Hold above the selected interception pose until the scheduled
             # descent interval begins.
-            phase, goal = 'intercept', pregrasp
+            phase = 'intercept'
+            goal = self._transit_waypoint(task.robot_id, pregrasp) if descent_start-now > .35 else pregrasp
         elif now+1e-6 < close_start:
             if not getattr(task, 'descent_started', False):
                 pre_pos_tol = self.options.get('pregrasp_tolerance_m', self.options['grasp_tolerance_m'])
@@ -407,10 +408,11 @@ class GraspPlanner:
         else:
             task.failure_reason = 'DESCENT_NOT_COMPLETED'
             phase, goal = 'descend', low_goal
+        closed_width = float(self.options.get('closed_width_m', .045))
         position, rotation = errors(self.poses[task.robot_id], goal)
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
                     task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
-                    width_m=.045 if phase in ('close', 'lift', 'transfer') else .09,
+                    width_m=closed_width if phase in ('close', 'lift', 'transfer') else .09,
                     grasp_time_remaining_s=task.grasp_time-now,
                     pregrasp_time_remaining_s=descent_start-now,
                     latest_close_remaining_s=self._latest_close(task)-now, priority_role='task')
@@ -487,6 +489,40 @@ class GraspPlanner:
         if jaw_captured and rise >= required_rise-1e-6:
             self.physical_lift_candidates.add(task_id)
 
+    def _transit_waypoint(self, name, goal):
+        """Insert a high lateral midpoint when swinging >105 deg across the robot base."""
+        if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
+            return goal
+        cur_world = self.poses[name][:3, 3]
+        goal_world = goal[:3, 3]
+        if float(np.linalg.norm(goal_world - cur_world)) < .35:
+            return goal
+        base = self.bases[name]
+        inv_base = np.linalg.inv(base)
+        cur_local = (inv_base @ np.r_[cur_world, 1.])[:3]
+        goal_local = (inv_base @ np.r_[goal_world, 1.])[:3]
+        r_cur = float(np.linalg.norm(cur_local[:2]))
+        r_goal = float(np.linalg.norm(goal_local[:2]))
+        if r_cur < .15 or r_goal < .15:
+            return goal
+        u_cur = cur_local[:2] / r_cur
+        u_goal = goal_local[:2] / r_goal
+        if float(np.dot(u_cur, u_goal)) >= -.26:
+            return goal
+        bisector = u_cur + u_goal
+        if float(np.linalg.norm(bisector)) < .15:
+            cand_a = np.array([-u_cur[1], u_cur[0]])
+            cand_b = -cand_a
+            bisector = cand_a if cand_a[1] >= cand_b[1] else cand_b
+        else:
+            bisector = bisector / float(np.linalg.norm(bisector))
+        r_mid = float(np.clip(.5*(r_cur + r_goal), .38, .48))
+        z_mid = float(np.clip(max(cur_local[2], goal_local[2], .36), .36, .46))
+        mid_local = np.array([bisector[0]*r_mid, bisector[1]*r_mid, z_mid, 1.])
+        waypoint = goal.copy()
+        waypoint[:3, 3] = (base @ mid_local)[:3]
+        return waypoint
+
     def _avoid_goal(self, name, commands):
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'models', {}):
             return self.wait_goals[name]
@@ -546,6 +582,18 @@ class GraspPlanner:
                 position, rotation = errors(self.poses[name], goal)
                 commands[name] = dict(goal=goal, phase='avoid', position_error_m=position,
                                       rotation_error_rad=rotation, task_id='standby_'+name, object_id=None,
+                                      revision=0, width_m=.09, priority_role='yield')
+        if self.options.get('return_to_home', False):
+            for name, model in self.models.items():
+                if name in commands or name not in self.poses:
+                    continue
+                home_pos_err, home_rot_err = errors(self.poses[name], model.home)
+                if home_pos_err <= .03 and home_rot_err <= .15:
+                    continue
+                goal = self._transit_waypoint(name, model.home)
+                position, rotation = errors(self.poses[name], goal)
+                commands[name] = dict(goal=goal, phase='return_home', position_error_m=max(position, .5),
+                                      rotation_error_rad=rotation, task_id='home_'+name, object_id=None,
                                       revision=0, width_m=.09, priority_role='yield')
         keys = {name: (command['task_id'], command['revision'], command['phase'])
                 for name, command in commands.items()}

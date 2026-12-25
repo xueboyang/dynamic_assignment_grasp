@@ -47,6 +47,9 @@
     "execution_mode": "intercept_place",
     "placement_reserve_s": 3.0,
     "release_duration_s": 0.4,
+    "closed_width_m": 0.036,
+    "singularity_weight": 15.0,
+    "return_to_home": true,
     "static_wait_avoidance": true,
     "static_priority_collision_ratio": 3.0,
     "intercept_clearance_weight": 0.0

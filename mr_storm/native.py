@@ -15,6 +15,7 @@ from scipy.spatial.transform import Rotation
 from curobo.cuda_robot_model.cuda_robot_model import CudaRobotModel, CudaRobotModelConfig
 from curobo.geom.sdf.world import CollisionCheckerType
 from curobo.geom.types import Cuboid, WorldConfig
+from curobo.rollout.cost.bound_cost import BoundCost
 from curobo.rollout.cost.custom.arm_base.dynamic_obs_cost import DynamicObsCost
 from curobo.rollout.cost.pose_cost import PoseCost
 from curobo.types.math import Pose
@@ -74,6 +75,23 @@ class DeadlinePoseCost(PoseCost):
         cost, rotation, position = super().forward_out_distance(
             ee_pos_batch, ee_rot_batch, goal, link_name)
         return self.time_weights.apply(cost, ee_pos_batch[..., 2], goal.goal_pose.position[..., 2].reshape(-1, 1)), rotation, position
+
+
+class SingularityBoundCost(BoundCost):
+    """Add lightweight UR5 elbow/wrist analytical singularity penalty to BoundCost."""
+
+    def __init__(self, config, singularity_weight):
+        super().__init__(config)
+        self.singularity_weight = float(singularity_weight)
+
+    def forward(self, state_batch, retract_state=None, batch_retract_state_idx=None):
+        cost = super().forward(state_batch, retract_state, batch_retract_state_idx)
+        q = state_batch.position
+        if q.shape[-1] >= 5 and self.singularity_weight > 0.:
+            elbow_pen = torch.relu(.35 - torch.abs(torch.sin(q[..., 2]))).pow(2)
+            wrist_pen = torch.relu(.30 - torch.abs(torch.sin(q[..., 4]))).pow(2)
+            cost = cost + self.singularity_weight * (elbow_pen + wrist_pen)
+        return cost
 
 
 class NativeFleet:
@@ -171,11 +189,11 @@ class NativeFleet:
             planner = MpcPlanner(pose_list(self.bases[name]), args, deepcopy(robot),
                                  collision_world(self.bases[name], belts), particle,
                                  profiling_cfg=self.profiling, record_planned_ee_path_length=True)
+            rollout = planner.solver.solver.optimizers[0].rollout_fn
             deadline = options.get('descent_deadline')
             if deadline is not None:
                 # Only the sampled MPPI objective is changed. The safety and
                 # convergence rollouts retain their original pose cost.
-                rollout = planner.solver.solver.optimizers[0].rollout_fn
                 cost = DeadlinePoseCost(deepcopy(rollout.cost_cfg.pose_cfg),
                                         rollout.dynamics_model.traj_dt.detach().cpu().numpy(),
                                         options['descent_duration'], **deadline)
@@ -183,6 +201,9 @@ class NativeFleet:
                     cost.disable_cost()
                 rollout.goal_cost = cost
                 self.deadline_costs[name] = cost
+            singularity_weight = float(options.get('singularity_weight', 0.))
+            if singularity_weight > 0. and hasattr(rollout, 'bound_cost') and rollout.bound_cost.enabled:
+                rollout.bound_cost = SingularityBoundCost(deepcopy(rollout.cost_cfg.bound_cfg), singularity_weight)
             predictor = planner.get_col_pred()
             if predictor is None or predictor.robot_id != i or planner.ordered_j_names != self.joints:
                 raise RuntimeError(f'{name}: inconsistent dynamic obstacle context or UR5 joint order')
