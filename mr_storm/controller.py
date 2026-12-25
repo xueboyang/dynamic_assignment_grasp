@@ -13,7 +13,7 @@ from conveyor_scene.kinematics import Limits, SerialArm
 from conveyor_scene.placement import CONVEYOR_DIRECTION
 from .grasp_orientation import (grasp_candidates, perpendicular_jaw_orientations,
                                 select_orientations, apply_orientation)
-from .pick_place import PlacementState, release_goal, on_platform
+from .pick_place import PlacementState, release_goal, pre_place_goal, on_platform
 from conveyor_scene.layout import build_placement_zones
 from projects_root.experiments.utils.summarize_experiment import summarize_run
 from projects_root.experiments.utils.timing_results import timing_rows
@@ -300,9 +300,12 @@ class GraspPlanner:
                     return False
                 state.phase = 'transfer'
         elif state.phase == 'transfer':
+            if (state.pre_place_goal is not None and not state.pre_place_reached
+                    and self._pose_reached(task.robot_id, state.pre_place_goal, position_tol=.045, rotation_tol=.25)):
+                state.pre_place_reached = True
             if self._pose_reached(task.robot_id, state.release_goal):
-                if (observation.pose.position[2] < self.placement_zones[task.robot_id]['surface_z_m']+.035
-                        or np.linalg.norm(observation.pose.position[:2]-state.release_goal[:2,3]) > .05
+                if (observation.pose.position[2] < self.placement_zones[task.robot_id]['surface_z_m']+.015
+                        or np.linalg.norm(observation.pose.position[:2]-state.release_goal[:2,3]) > .075
                         or not .046 <= self._actual_width(task.robot_id) <= .056):
                     task.failure_reason = 'OBJECT_LOST_DURING_TRANSFER'
                     return False
@@ -355,14 +358,22 @@ class GraspPlanner:
                 lift = self._tracked_goal(item, observed)
                 lift[2, 3] += self.options['lift_height']
                 zone = self.placement_zones[task.robot_id]
-                drop = release_goal(self.models[task.robot_id], zone, self.observed_objects, task.object_id)
+                drop = release_goal(self.models[task.robot_id], zone, self.observed_objects, task.object_id,
+                                    reference_rotation=lift[:3, :3])
                 if drop is None:
                     task.failure_reason = 'NO_AVAILABLE_PLACEMENT_SLOT'
                     drop = lift.copy()
-                state = PlacementState(lift, drop, float(observed.position[2]) if observed else float(low_goal[2,3]-.005))
+                hover = pre_place_goal(drop, zone)
+                state = PlacementState(lift, drop, float(observed.position[2]) if observed else float(low_goal[2,3]-.005),
+                                       pre_place_goal=hover)
                 self.placement_states[task.task_id] = state
             phase = state.phase
-            goal = state.lift_goal if phase == 'lift' else state.release_goal
+            if phase == 'lift':
+                goal = state.lift_goal
+            elif phase == 'transfer' and state.pre_place_goal is not None and not state.pre_place_reached:
+                goal = state.pre_place_goal
+            else:
+                goal = state.release_goal
         elif task.close_started_at is not None:
             phase = 'close'
             goal = low_goal
