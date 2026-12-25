@@ -30,7 +30,7 @@ def decode_route(sequence, bounds, cursor, gap):
     return tuple(ticks)
 
 
-def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
+def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config, *, pair_distances=None):
     started = perf_counter()
     deadline = started+config.vns.time_limit
     # Grasp nodes begin at the current snapshot time. Shift the start grid by
@@ -65,6 +65,10 @@ def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
     eligible = {i:[j for j,r in enumerate(robots) if (i,r) in bounds] for i in objects}
     gap = max(1,math.ceil((config.task_duration+config.post_task_wait)*hz-EPS))
     base = [math.ceil((max(now+config.planning_lead,ready[r])-start_origin)*hz-EPS) for r in robots]
+    dist_map = pair_distances or {}
+    def pair_dist(i, r):
+        return float(dist_map.get((i, r), 0.))
+    min_dist = {i: min(pair_dist(i, robots[j]) for j in eligible[i]) for i in objects}
     urgency = {i:min(bounds[i,robots[j]][-1][1] for j in eligible[i]) for i in objects}
     moves = shakes = 0
 
@@ -74,7 +78,7 @@ def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
         return decode_route(sequence,robot_bounds,base[j],gap)
 
     def key(routes):
-        count,finish = 0,fixed_finish
+        count,finish,total_dist = 0,fixed_finish,0.
         for j,sequence in enumerate(routes):
             ticks = decode(j,sequence)
             if ticks is None:
@@ -82,7 +86,8 @@ def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
             count += len(sequence)
             if ticks:
                 finish = max(finish,start_origin+ticks[-1]/hz+config.task_duration)
-        return -count,finish
+                total_dist += sum(pair_dist(i,robots[j]) for i in sequence)
+        return -count,round(finish,6),round(total_dist,6)
 
     def replace(routes,j,sequence):
         return routes[:j]+(tuple(sequence),)+routes[j+1:]
@@ -90,7 +95,10 @@ def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
     def repair(routes,randomized=False):
         pending = set(objects)-{i for sequence in routes for i in sequence}
         while pending:
-            order = sorted(pending,key=lambda i:(len(eligible[i]),urgency[i],i))
+            if dist_map:
+                order = sorted(pending,key=lambda i:(len(eligible[i]),round(min_dist[i],4),urgency[i],i))
+            else:
+                order = sorted(pending,key=lambda i:(len(eligible[i]),urgency[i],i))
             if randomized:
                 prefix = order[:min(3,len(order))]
                 solver.rng.shuffle(prefix)
@@ -105,9 +113,9 @@ def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
                         if ticks is None:
                             continue
                         candidate = replace(routes,j,sequence)
-                        options.append((key(candidate),ticks[pos],len(sequence),j,pos,candidate))
+                        options.append((key(candidate),round(pair_dist(i,robots[j]),4),ticks[pos],len(sequence),j,pos,candidate))
                 if options:
-                    options.sort(key=lambda value:value[:5])
+                    options.sort(key=lambda value:value[:6])
                     choice = solver.rng.randrange(min(3,len(options))) if randomized else 0
                     routes = options[choice][-1]
                     pending.remove(i); inserted = True
@@ -134,9 +142,11 @@ def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
         earliest = start_origin+min(segments[0][0] for segments in bounds.values())/hz
         lower_finish = max(lower_finish,earliest+2*config.task_duration+config.post_task_wait)
 
+    lower_dist = sum(min_dist[i] for i in objects)
+
     def bound_reached(routes):
         score = key(routes)
-        return score[0] == -len(objects) and score[1] <= lower_finish+EPS
+        return score[0] == -len(objects) and score[1] <= lower_finish+EPS and score[2] <= lower_dist+EPS
 
     def descent(routes):
         nonlocal moves
@@ -228,4 +238,4 @@ def solve_schedule(windows, ready, now, hz, fixed_finish, solver, config):
                              finish=start+config.task_duration,latest=start_origin+component[1]/hz))
     solver.last_stats = dict(selected=len(selected),shakes=shakes,moves=moves,bound_reached=bound_reached(best),
                              lower_finish=lower_finish,search_ms=(perf_counter()-started)*1000)
-    return sorted(plan,key=lambda task:(task['start'],task['robot'],task['object']))
+    return sorted(plan,key=lambda task:(task['start'],round(pair_dist(task['object'],task['robot']),4),task['robot'],task['object']))

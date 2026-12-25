@@ -51,19 +51,36 @@ class AssignmentCoordinator:
         busy = {task.object_id for task in self.active.values()}
         return self.object_ids-self.picked-busy
 
-    def _build_conflict_neighbors(self, workspaces):
-        radius = self.config.static_priority_conflict_radius_m
-        if not self.priority_order or radius is None:
-            return None
+    def _robot_centers(self, workspaces):
         centers = {}
         for name, ws in workspaces.items():
             if 'base_pose' in ws:
                 centers[name] = np.asarray(ws['base_pose'], dtype=float)[:3, 3]
             else:
                 centers[name] = np.asarray(ws['object_center_sphere_center'], dtype=float)[:3]
+        return centers
+
+    def _build_conflict_neighbors(self, workspaces):
+        self.robot_centers = self._robot_centers(workspaces)
+        radius = self.config.static_priority_conflict_radius_m
+        if not self.priority_order or radius is None:
+            return None
         return {name: {other for other in workspaces if other != name
-                       and float(np.linalg.norm(centers[name]-centers[other])) <= radius+EPS}
+                       and float(np.linalg.norm(self.robot_centers[name]-self.robot_centers[other])) <= radius+EPS}
                 for name in workspaces}
+
+    def _pair_distances(self, feasible, samples, now):
+        distances = {}
+        for (object_id, robot), spans in feasible.items():
+            sample = samples.get(object_id)
+            if sample is None or len(sample.times) == 0:
+                continue
+            t_grasp = max(spans[0].start, max(now+self.config.planning_lead, self.ready[robot])+self.config.grasp_offset)
+            idx = int(np.argmin(np.abs(sample.times-t_grasp)))
+            pos = sample.positions[idx]
+            center = self.robot_centers[robot]
+            distances[object_id, robot] = float(np.hypot(pos[0]-center[0], pos[1]-center[1]))
+        return distances
 
     def _priority_blocked(self, robot_id):
         if not self.priority_order:
@@ -92,7 +109,7 @@ class AssignmentCoordinator:
             blocked.update(self.conflict_neighbors[robot])
         return kept
 
-    def _priority_windows(self, feasible, now):
+    def _priority_windows(self, feasible, now, pair_distances=None):
         """Only non-conflicting eligible arms in the cyclic order may be dispatched."""
         if not self.priority_order:
             return feasible
@@ -121,7 +138,17 @@ class AssignmentCoordinator:
                 allowed.add(task.robot_id)
                 blocked.add(task.robot_id)
                 blocked.update(self.conflict_neighbors[task.robot_id])
-        order = self.priority_order[self.priority_cursor:] + self.priority_order[:self.priority_cursor]
+        order = list(self.priority_order[self.priority_cursor:] + self.priority_order[:self.priority_cursor])
+        if pair_distances:
+            # Prefer arms that have a closer feasible object while keeping cyclic order as tie-breaker.
+            best_dist = {}
+            for robot in order:
+                earliest = max(now+self.config.planning_lead, self.ready[robot])+self.config.grasp_offset
+                dists = [pair_distances[pair] for pair, spans in feasible.items()
+                         if pair[1] == robot and pair in pair_distances and any(span.end+EPS >= earliest for span in spans)]
+                if dists:
+                    best_dist[robot] = min(dists)
+            order.sort(key=lambda r: (best_dist.get(r, float('inf')), order.index(r)))
         for robot in order:
             if robot in blocked:
                 continue
@@ -309,7 +336,8 @@ class AssignmentCoordinator:
                     self.plan.pop(task_id); self._cancel(task,'PREDICTED_WINDOW_INVALID'); invalid = True
                 else:
                     task.window = selected
-            feasible = self._priority_windows(feasible, now)
+            pair_distances = self._pair_distances(feasible, samples, now)
+            feasible = self._priority_windows(feasible, now, pair_distances)
             self.pool.maintain(feasible,{task.object_id for task in self.plan.values()},now)
             result.window_maintenance_ms = (perf_counter()-stage_begin)*1000
             result.prediction_ms = (perf_counter()-began)*1000
@@ -318,7 +346,8 @@ class AssignmentCoordinator:
                 began = perf_counter()
                 fixed_finish = max((task.finish_time for task in self.history),default=0.)
                 stage_begin = perf_counter()
-                proposals = solve_schedule(feasible,self.ready,now,self.hz,fixed_finish,self.solver,self.config)
+                proposals = solve_schedule(feasible,self.ready,now,self.hz,fixed_finish,self.solver,self.config,
+                                           pair_distances=pair_distances)
                 result.solver_ms = (perf_counter()-stage_begin)*1000
                 if self.priority_order:
                     proposals = self._filter_priority_proposals(proposals)
