@@ -133,6 +133,9 @@ class NativeFleet:
             particle['cost']['stop_cfg']['weight'] = float(options['stop_weight'])
         if 'null_space_weight' in options:
             particle['cost']['bound_cfg']['null_space_weight'][0] = float(options['null_space_weight'])
+        if 'primitive_collision_activation_distance' in options:
+            particle['cost']['primitive_collision_cfg']['activation_distance'] = float(
+                options['primitive_collision_activation_distance'])
         if 'wta_trust' in options:
             dynamic['wta_trust'] = float(options['wta_trust'])
         if self.static_avoidance:
@@ -143,6 +146,7 @@ class NativeFleet:
                                            smooth_acc_weight=particle['cost']['bound_cfg']['smooth_weight'][1],
                                            stop_weight=particle['cost']['stop_cfg']['weight'],
                                            null_space_weight=particle['cost']['bound_cfg']['null_space_weight'][0],
+                                           primitive_collision_activation_distance=particle['cost']['primitive_collision_cfg']['activation_distance'],
                                            wta_trust=dynamic['wta_trust'],
                                            safety_margin=dynamic['safety_margin'],
                                            prior_rule=dynamic['prior_rule'],
@@ -286,7 +290,9 @@ class NativeFleet:
             if target['phase'] == 'intercept':
                 remaining = target.get('pregrasp_time_remaining_s', target.get('grasp_time_remaining_s'))
             elif target['phase'] == 'descend':
-                remaining = target['grasp_time_remaining_s']
+                remaining = (target['latest_close_remaining_s']
+                             if 'pregrasp_time_remaining_s' in target
+                             else target['grasp_time_remaining_s'])
             else:
                 remaining = None
             details = self.deadline_costs[name].set_remaining_time(

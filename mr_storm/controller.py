@@ -62,7 +62,8 @@ def validate(config, options, hz):
             value = options[key]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
                 raise ValueError(f'{key} must be a finite nonnegative number')
-    for key in ('pregrasp_tolerance_m', 'pregrasp_tolerance_rad', 'rotation_alpha', 'position_alpha'):
+    for key in ('pregrasp_tolerance_m', 'pregrasp_tolerance_rad', 'rotation_alpha', 'position_alpha',
+                'primitive_collision_activation_distance'):
         if key in options:
             value = options[key]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
