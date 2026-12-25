@@ -152,6 +152,10 @@ class GraspPlanner:
             self.states[name] = (np.array(initial.get('q', model.q_ref), float),
                                  np.array(initial.get('dq', np.zeros(6)), float))
             self.stats['agent_'+name] = defaultdict(list)
+        radius = config.static_priority_conflict_radius_m
+        self.conflict_neighbors = ({name: {other for other in self.bases if other != name
+                                           and float(np.linalg.norm(self.bases[name][:3, 3]-self.bases[other][:3, 3])) <= radius+1e-6}
+                                    for name in self.bases} if radius is not None else None)
         from .native import NativeFleet
         obstacles = list(layout['belts']) + list(self.placement_zones.values())
         self.fleet = NativeFleet(self.models, workspaces, obstacles, self.options, 1/hz, object_count)
@@ -500,9 +504,14 @@ class GraspPlanner:
             if task.failure_reason is None:
                 commands[task.robot_id] = command
         if getattr(self, 'static_wait_avoidance', False) and commands:
+            active_arms = list(commands)
+            neighbors = getattr(self, 'conflict_neighbors', None)
             for name in self.wait_goals:
                 if name in commands:
                     commands[name]['priority_role'] = 'task'
+                    getattr(self, 'active_avoid_goals', {}).pop(name, None)
+                    continue
+                if neighbors is not None and not any(other in neighbors.get(name, ()) for other in active_arms):
                     getattr(self, 'active_avoid_goals', {}).pop(name, None)
                     continue
                 goal = self._avoid_goal(name, commands)

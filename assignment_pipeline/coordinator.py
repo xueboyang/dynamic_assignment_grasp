@@ -1,5 +1,6 @@
 """Streaming observations -> AR -> windows -> pool/VNS -> sparse planning handoff."""
 from time import perf_counter
+import numpy as np
 from .config import PipelineConfig
 from .types import Task, StepResult
 from .prediction import PredictionBank
@@ -20,6 +21,7 @@ class AssignmentCoordinator:
         self.ready = {robot:0. for robot in workspaces}
         self.priority_order = self.config.resolve_static_priority_order(workspaces)
         self.priority_cursor = 0
+        self.conflict_neighbors = self._build_conflict_neighbors(workspaces)
         self.bank = PredictionBank(self.config,sample_hz)
         self.pool = TaskPool(self.config)
         self.solver = VnsSession(self.config.vns.seed)
@@ -49,24 +51,89 @@ class AssignmentCoordinator:
         busy = {task.object_id for task in self.active.values()}
         return self.object_ids-self.picked-busy
 
+    def _build_conflict_neighbors(self, workspaces):
+        radius = self.config.static_priority_conflict_radius_m
+        if not self.priority_order or radius is None:
+            return None
+        centers = {}
+        for name, ws in workspaces.items():
+            if 'base_pose' in ws:
+                centers[name] = np.asarray(ws['base_pose'], dtype=float)[:3, 3]
+            else:
+                centers[name] = np.asarray(ws['object_center_sphere_center'], dtype=float)[:3]
+        return {name: {other for other in workspaces if other != name
+                       and float(np.linalg.norm(centers[name]-centers[other])) <= radius+EPS}
+                for name in workspaces}
+
+    def _priority_blocked(self, robot_id):
+        if not self.priority_order:
+            return False
+        if self.conflict_neighbors is None:
+            return bool(self.active)
+        return any(task.robot_id == robot_id or task.robot_id in self.conflict_neighbors[robot_id]
+                   for task in self.active.values())
+
+    def _filter_priority_proposals(self, proposals):
+        if not self.priority_order:
+            return proposals
+        if self.conflict_neighbors is None:
+            return proposals[:1]
+        blocked = set()
+        for task in self.active.values():
+            blocked.add(task.robot_id)
+            blocked.update(self.conflict_neighbors[task.robot_id])
+        kept = []
+        for proposal in proposals:
+            robot = proposal['robot']
+            if robot in blocked:
+                continue
+            kept.append(proposal)
+            blocked.add(robot)
+            blocked.update(self.conflict_neighbors[robot])
+        return kept
+
     def _priority_windows(self, feasible, now):
-        """Only the next eligible arm in the fixed cyclic order may be dispatched."""
+        """Only non-conflicting eligible arms in the cyclic order may be dispatched."""
         if not self.priority_order:
             return feasible
-        if self.active:
+        if self.conflict_neighbors is None:
+            if self.active:
+                return {}
+            order = self.priority_order[self.priority_cursor:] + self.priority_order[:self.priority_cursor]
+            # Keep the existing reservation until it starts or becomes infeasible.
+            reserved = next(iter(self.plan.values()), None)
+            if reserved is not None:
+                order = (reserved.robot_id,) + tuple(robot for robot in order if robot != reserved.robot_id)
+            for robot in order:
+                earliest = max(now+self.config.planning_lead, self.ready[robot])+self.config.grasp_offset
+                selected = {pair: spans for pair, spans in feasible.items()
+                            if pair[1] == robot and any(span.end+EPS >= earliest for span in spans)}
+                if selected:
+                    return selected
             return {}
+        blocked = set()
+        for task in self.active.values():
+            blocked.add(task.robot_id)
+            blocked.update(self.conflict_neighbors[task.robot_id])
+        allowed = set()
+        for task in self.plan.values():
+            if task.robot_id not in blocked:
+                allowed.add(task.robot_id)
+                blocked.add(task.robot_id)
+                blocked.update(self.conflict_neighbors[task.robot_id])
         order = self.priority_order[self.priority_cursor:] + self.priority_order[:self.priority_cursor]
-        # Keep the existing reservation until it starts or becomes infeasible.
-        reserved = next(iter(self.plan.values()), None)
-        if reserved is not None:
-            order = (reserved.robot_id,) + tuple(robot for robot in order if robot != reserved.robot_id)
         for robot in order:
+            if robot in blocked:
+                continue
             earliest = max(now+self.config.planning_lead, self.ready[robot])+self.config.grasp_offset
-            selected = {pair: spans for pair, spans in feasible.items()
-                        if pair[1] == robot and any(span.end+EPS >= earliest for span in spans)}
-            if selected:
-                return selected
-        return {}
+            if any(pair[1] == robot and any(span.end+EPS >= earliest for span in spans)
+                   for pair, spans in feasible.items()):
+                allowed.add(robot)
+                blocked.add(robot)
+                blocked.update(self.conflict_neighbors[robot])
+        if not allowed:
+            return {}
+        return {pair: spans for pair, spans in feasible.items() if pair[1] in allowed}
 
     def _check_execution(self, frame, result):
         now = frame.time
@@ -78,7 +145,7 @@ class AssignmentCoordinator:
                 reason = 'MISSED_START_TIME'
             elif task.object_id not in frame.objects or task.object_id in self.picked:
                 reason = 'MISSING_OR_ALREADY_PICKED'
-            elif self.priority_order and self.active:
+            elif self._priority_blocked(task.robot_id):
                 reason = 'STATIC_PRIORITY_BUSY'
             elif self.ready[task.robot_id] > now+EPS or now+self.config.task_duration > self.config.deadline+EPS:
                 reason = 'ROBOT_BUSY_OR_DEADLINE'
@@ -254,7 +321,7 @@ class AssignmentCoordinator:
                 proposals = solve_schedule(feasible,self.ready,now,self.hz,fixed_finish,self.solver,self.config)
                 result.solver_ms = (perf_counter()-stage_begin)*1000
                 if self.priority_order:
-                    proposals = proposals[:1]
+                    proposals = self._filter_priority_proposals(proposals)
                 self._reconcile(proposals,feasible,now)
                 self.solve_count += 1
                 self.pool.attempted_solve(feasible,{task.object_id for task in self.plan.values()},now)

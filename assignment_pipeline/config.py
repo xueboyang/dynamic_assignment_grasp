@@ -47,6 +47,7 @@ class PipelineConfig:
     max_grasp_tilt: float = math.pi/2  # rad，[0,pi/2]；只允许TCP接近轴向下或水平。
     assume_upright: bool = False  # bool；True仅为缺失姿态时显式假设单位旋转。
     static_priority_order: tuple[str, ...] | str = ()
+    static_priority_conflict_radius_m: float | None = None
     vns: VNSConfig = field(default_factory=VNSConfig)
 
     def __post_init__(self):
@@ -77,6 +78,9 @@ class PipelineConfig:
             raise ValueError('Pool and candidate counts must be positive')
         if self.rls_update_interval is not None and (not math.isfinite(self.rls_update_interval) or self.rls_update_interval <= 0):
             raise ValueError('RLS update interval must be positive or null/auto')
+        if (self.static_priority_conflict_radius_m is not None
+                and (not math.isfinite(self.static_priority_conflict_radius_m) or self.static_priority_conflict_radius_m <= 0)):
+            raise ValueError('static_priority_conflict_radius_m must be positive or null')
         if (not math.isfinite(self.vns.time_limit) or self.vns.time_limit <= 0
                 or min(self.vns.max_shakes,self.vns.max_neighborhood,self.vns.max_descent_passes,self.vns.route_cache_size) < 1):
             raise ValueError('Invalid VNS limits')
