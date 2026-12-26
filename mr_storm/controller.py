@@ -111,6 +111,7 @@ class GraspPlanner:
         self.wait_goals = {}
         self.bases = {}
         self.active_avoid_goals = {}
+        self.hold_streaks = defaultdict(int)
         self.last_observation_wall = None
         self.observation_dt = 1/hz
         self.command_keys = {}
@@ -383,7 +384,10 @@ class GraspPlanner:
             # Hold above the selected interception pose until the scheduled
             # descent interval begins.
             phase = 'intercept'
-            goal = self._transit_waypoint(task.robot_id, pregrasp) if descent_start-now > .35 else pregrasp
+            cand = getattr(self, 'selected_grasps', {}).get(task.task_id)
+            target_q0 = float(cand.q_pregrasp[0]) if cand is not None else None
+            goal = (self._transit_waypoint(task.robot_id, pregrasp, target_q0=target_q0)
+                    if descent_start-now > .35 else pregrasp)
         elif now+1e-6 < close_start:
             if not getattr(task, 'descent_started', False):
                 pre_pos_tol = self.options.get('pregrasp_tolerance_m', self.options['grasp_tolerance_m'])
@@ -491,13 +495,23 @@ class GraspPlanner:
         if jaw_captured and rise >= required_rise-1e-6:
             self.physical_lift_candidates.add(task_id)
 
-    def _transit_waypoint(self, name, goal, *, r_min=.44, r_max=.52, z_min=.40):
-        """Insert a high lateral midpoint when swinging >105 deg across the robot base."""
+    def _closest_z_symmetric(self, name, goal):
+        candidates = []
+        for angle in (0., .5*np.pi, np.pi, 1.5*np.pi):
+            c, s = float(np.cos(angle)), float(np.sin(angle))
+            rot_z = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
+            pose = goal.copy()
+            pose[:3, :3] = goal[:3, :3] @ rot_z
+            candidates.append(pose)
+        return min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
+
+    def _transit_waypoint(self, name, goal, *, target_q0=None, r_min=.42, r_max=.50, z_min=.52):
+        """Three-stage high-clearance cross-belt guidance: lift above belt, rotate along q0 in [-pi,pi], then descend."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
             return goal
         cur_world = self.poses[name][:3, 3]
         goal_world = goal[:3, 3]
-        if float(np.linalg.norm(goal_world - cur_world)) < .35:
+        if float(np.linalg.norm(goal_world - cur_world)) < .32:
             return goal
         base = self.bases[name]
         inv_base = np.linalg.inv(base)
@@ -507,40 +521,59 @@ class GraspPlanner:
         r_goal = float(np.linalg.norm(goal_local[:2]))
         if r_cur < .15 or r_goal < .15:
             return goal
-        u_cur = cur_local[:2] / r_cur
-        u_goal = goal_local[:2] / r_goal
+        cur_az = float(np.arctan2(cur_local[1], cur_local[0]))
+        goal_az = float(np.arctan2(goal_local[1], goal_local[0]))
         q0 = float(self.states[name][0][0]) if name in getattr(self, 'states', {}) else 0.
-        cross = float(u_cur[0]*u_goal[1] - u_cur[1]*u_goal[0])
-        dot = float(np.dot(u_cur, u_goal))
-        winding_further = (q0 < -2.2 and cross < -.15) or (q0 > 2.2 and cross > .15)
-        if dot >= -.26 and not winding_further:
-            return goal
-        ccw = np.array([-u_cur[1], u_cur[0]])
-        cw = -ccw
-        if abs(q0) > 2.2:
-            bisector = ccw if q0 < 0. else cw
+        if target_q0 is not None:
+            goal_q0 = float((target_q0 + np.pi) % (2.*np.pi) - np.pi)
+            delta = goal_q0 - q0
         else:
-            bisector = u_cur + u_goal
-            if float(np.linalg.norm(bisector)) < .15:
-                if abs(q0) > .2:
-                    bisector = ccw if q0 < 0. else cw
-                else:
-                    bisector = ccw if ccw[1] >= cw[1] else cw
+            raw = float((goal_az - cur_az + np.pi) % (2.*np.pi) - np.pi)
+            if q0 + raw > np.pi:
+                delta = raw - 2.*np.pi
+            elif q0 + raw < -np.pi:
+                delta = raw + 2.*np.pi
             else:
-                bisector = bisector / float(np.linalg.norm(bisector))
+                delta = raw
+        if abs(delta) <= .78:
+            return goal
         r_mid = float(np.clip(.5*(r_cur + r_goal), r_min, r_max))
-        z_mid = float(np.clip(max(cur_local[2], goal_local[2], z_min), z_min, max(z_min + .10, .46)))
-        mid_local = np.array([bisector[0]*r_mid, bisector[1]*r_mid, z_mid, 1.])
-        candidates = []
-        for angle in (0., .5*np.pi, np.pi, 1.5*np.pi):
-            c, s = float(np.cos(angle)), float(np.sin(angle))
-            rot_z = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
-            pose = goal.copy()
-            pose[:3, :3] = goal[:3, :3] @ rot_z
-            candidates.append(pose)
-        waypoint = min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
+        z_mid = float(np.clip(max(cur_local[2], goal_local[2], z_min), z_min, max(z_min + .08, .58)))
+        if abs(delta) > 1.35 and cur_local[2] < z_min - .05:
+            step_az = cur_az + float(np.copysign(min(abs(delta), .25), delta))
+            r_mid = float(np.clip(r_cur, r_min, r_max))
+        else:
+            step_az = cur_az + float(np.copysign(min(abs(delta), 1.05), delta))
+        mid_local = np.array([float(np.cos(step_az))*r_mid, float(np.sin(step_az))*r_mid, z_mid, 1.])
+        waypoint = self._closest_z_symmetric(name, goal)
         waypoint[:3, 3] = (base @ mid_local)[:3]
         return waypoint
+
+    def _escape_goal(self, name, goal):
+        """High-clearance upright pose directly above current azimuth to recover from MPC_HOLD."""
+        if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
+            return goal
+        base = self.bases[name]
+        cur_local = (np.linalg.inv(base) @ np.r_[self.poses[name][:3, 3], 1.])[:3]
+        az = float(np.arctan2(cur_local[1], cur_local[0]))
+        esc_local = np.array([float(np.cos(az))*.48, float(np.sin(az))*.48, .52, 1.])
+        pose = self._closest_z_symmetric(name, goal)
+        pose[:3, 3] = (base @ esc_local)[:3]
+        return pose
+
+    def _nudge_escape(self, name, width):
+        """Damped joint-space unfold toward clean elbow-up posture when stuck inside a collision sphere."""
+        q = np.array(self.states[name][0], dtype=float)
+        target = q.copy()
+        target[1:5] = np.array([-1.65, 1.55, -1.47, -1.57])
+        step = np.clip(target - q, -.04, .04)
+        q_next = q + step
+        dq_next = step / max(self.observation_dt, 1e-3)
+        self.states[name] = (q_next, dq_next)
+        self.applied_widths[name] = width
+        if self.scene is not None:
+            self.scene.arms[name].command(q_next, dq_next)
+            self.scene.arms[name].set_width(width)
 
     def _symmetric_home(self, name, model):
         """Pick the closest {0, 90, 180, 270}-deg Z-symmetric home pose to avoid unnecessary wrist unwind."""
@@ -622,7 +655,7 @@ class GraspPlanner:
                 home_pos_err, home_rot_err = errors(self.poses[name], home_goal)
                 if home_pos_err <= .04 and home_rot_err <= .25:
                     continue
-                goal = self._transit_waypoint(name, home_goal, r_min=.44, r_max=.52, z_min=.40)
+                goal = self._transit_waypoint(name, home_goal, target_q0=float(model.q_ref[0]))
                 position, rotation = errors(self.poses[name], goal)
                 commands[name] = dict(goal=goal, phase='return_home', position_error_m=max(position, .5),
                                       rotation_error_rad=rotation, task_id='home_'+name, object_id=None,
@@ -637,6 +670,15 @@ class GraspPlanner:
             if name not in commands or changed:
                 self._hold(name, .09)
                 self.moving.discard(name)
+        streaks = getattr(self, 'hold_streaks', None)
+        if streaks:
+            for name, command in commands.items():
+                if streaks.get(name, 0) >= 6:
+                    esc = self._escape_goal(name, command['goal'])
+                    pos_e, rot_e = errors(self.poses[name], esc)
+                    command['goal'] = esc
+                    command['position_error_m'] = max(pos_e, .5) if command['phase'] == 'return_home' else pos_e
+                    command['rotation_error_rad'] = rot_e
         self.command_keys = keys
         outputs = self.fleet.step(frame, self.states, commands, self.stats)
         for name, command in commands.items():
@@ -664,14 +706,23 @@ class GraspPlanner:
             if action.get('pending'):
                 row.update(status='PENDING', gripper_width_m=self.applied_widths.get(name, .09))
             elif 'constraint_failures' in action:
-                self._hold(name, self.applied_widths.get(name, .09))
+                streaks = getattr(self, 'hold_streaks', None)
+                width = self.applied_widths.get(name, .09)
+                if streaks is not None:
+                    streaks[name] += 1
+                if streaks is not None and streaks[name] >= 10:
+                    self._nudge_escape(name, width)
+                else:
+                    self._hold(name, width)
                 self.moving.discard(name)
-                row.update(status='HOLD_INFEASIBLE', gripper_width_m=self.applied_widths.get(name, .09),
+                row.update(status='HOLD_INFEASIBLE', gripper_width_m=width,
                            constraint_failures=action['constraint_failures'],
                            mpc_wall_ms=action.get('mpc_wall_ms'))
                 result.events.append(dict(event='MPC_HOLD', task_id=command['task_id'], time=frame.time,
                                           constraint_failures=action['constraint_failures']))
             else:
+                if getattr(self, 'hold_streaks', None) is not None:
+                    self.hold_streaks[name] = 0
                 q, dq = action['q'], action['dq']
                 if self.scene is None:
                     self.states[name] = (q, dq)
