@@ -416,16 +416,16 @@ class GraspPlanner:
         position, rotation = errors(self.poses[task.robot_id], goal)
         q_goal = None
         q_guide_weight = 0.
-        guide_w = float(self.options.get('joint_guide_weight', 12.))
-        if guide_w > 0. and position > .12:
-            if phase == 'intercept' and descent_start-now > .35:
-                cand = getattr(self, 'selected_grasps', {}).get(task.task_id)
-                pref = cand.q_pregrasp if cand is not None else None
-                q_goal = self._best_ik_goal(task.robot_id, pregrasp, preferred_q=pref)
+        guide_w = float(self.options.get('joint_guide_weight', 6.))
+        if guide_w > 0. and position > .08:
+            if phase == 'intercept' and descent_start-now > .30:
+                q_goal = self._analytic_elbow_up_guide(
+                    task.robot_id, pregrasp, branch_key=(task.task_id, 'intercept'))
             elif phase == 'transfer' and task.grasp_confirmed:
                 state = self.placement_states.get(task.task_id)
                 if state is not None and state.pre_place_goal is not None and not state.pre_place_reached:
-                    q_goal = self._best_ik_goal(task.robot_id, state.pre_place_goal)
+                    q_goal = self._analytic_elbow_up_guide(
+                        task.robot_id, state.pre_place_goal, branch_key=(task.task_id, 'transfer'))
             if q_goal is not None:
                 q_guide_weight = guide_w
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
@@ -518,35 +518,36 @@ class GraspPlanner:
             candidates.append(pose)
         return min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
 
-    def _best_ik_goal(self, name, goal, preferred_q=None):
-        """Pick the lowest-time IK branch (base rotation vs overhead flip) with |q0| <= pi."""
-        if name not in getattr(self, 'models', {}) or name not in getattr(self, 'states', {}):
+    def _analytic_elbow_up_guide(self, name, goal, branch_key=None):
+        """Zero-IK closed-form 3-joint (q0, q1, q2) elbow-up guide; chooses base rotation vs overhead flip by cost."""
+        if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'states', {}):
             return None
-        model = self.models[name]
-        q_cur = np.asarray(self.states[name][0], dtype=float)
-        seeds = [q_cur]
-        if preferred_q is not None:
-            seeds.append(np.asarray(preferred_q, dtype=float))
-        if getattr(self, 'bases', None) and name in self.bases:
-            goal_local = (np.linalg.inv(self.bases[name]) @ np.r_[goal[:3, 3], 1.])[:3]
-            az = float(np.arctan2(goal_local[1], goal_local[0]))
-            seeds.append(np.array([az, -1.65, 1.55, -1.47, -1.57, 0.]))
-            seeds.append(np.array([float((q_cur[0] + np.pi) % (2.*np.pi) - np.pi), -1.25, -1.55, -.35, 1.57, 0.]))
-        best_q, best_time = None, float('inf')
-        low, high = model.limits.lower, model.limits.upper
-        for seed in seeds:
-            try:
-                q_sol = np.asarray(model.ik(goal, seed), dtype=float)
-            except ValueError:
-                continue
-            q_sol[0] = float((q_sol[0] + np.pi) % (2.*np.pi) - np.pi)
-            if np.any(q_sol < low - 1e-4) or np.any(q_sol > high + 1e-4):
-                continue
-            move_t = minimum_joint_move_time(q_cur, q_sol, model.limits)
-            if move_t < best_time:
-                best_time = move_t
-                best_q = q_sol
-        return best_q
+        q_cur = np.asarray(self.states[name][0], dtype=float)[:3]
+        goal_local = (np.linalg.inv(self.bases[name]) @ np.r_[goal[:3, 3], 1.])[:3]
+        L1, L2 = .425, .39225
+        az = float(np.arctan2(goal_local[1], goal_local[0]))
+        az_back = float((az + np.pi + np.pi) % (2.*np.pi) - np.pi)
+        r = float(np.clip(np.hypot(goal_local[0], goal_local[1]), .12, L1 + L2 - .03))
+        dz = float((goal_local[2] + .172) - .089159)
+        d = float(np.clip(np.hypot(r, dz), .12, L1 + L2 - .02))
+        cos_b = float(np.clip((L1*L1 + L2*L2 - d*d) / (2.*L1*L2), -1., 1.))
+        bend = float(np.pi - np.arccos(cos_b))
+        cos_a = float(np.clip((L1*L1 + d*d - L2*L2) / (2.*L1*d), -1., 1.))
+        phi_alpha = float(np.arctan2(dz, r) + np.arccos(cos_a))
+        q_front = np.array([az, -phi_alpha, bend], dtype=float)
+        q_back = np.array([az_back, -(np.pi - phi_alpha), -bend], dtype=float)
+        cache = getattr(self, '_branch_cache', None)
+        if cache is None:
+            cache = {}
+            self._branch_cache = cache
+        branch = cache.get((name, branch_key)) if branch_key is not None else None
+        if branch is None:
+            cost_front = float(np.max(np.abs(q_front - q_cur)))
+            cost_back = float(np.max(np.abs(q_back - q_cur)))
+            branch = 'front' if cost_front <= cost_back else 'back'
+            if branch_key is not None:
+                cache[(name, branch_key)] = branch
+        return q_front if branch == 'front' else q_back
 
     def _transit_waypoint(self, name, goal, *, r_min=.42, r_max=.50, z_min=.48):
         """Lift above the conveyor before large cross-workspace moves without forcing base-only rotation."""
@@ -581,10 +582,13 @@ class GraspPlanner:
         return pose
 
     def _nudge_escape(self, name, width):
-        """Damped joint-space unfold toward clean elbow-up posture when stuck inside a collision sphere."""
+        """Damped joint-space unfold toward nearest clean elbow-up posture when stuck inside a collision sphere."""
         q = np.array(self.states[name][0], dtype=float)
         target = q.copy()
-        target[1:5] = np.array([-1.65, 1.55, -1.47, -1.57])
+        if q[2] < -.2:
+            target[1:5] = np.array([-1.57, -1.55, -1.57, 1.57])
+        else:
+            target[1:5] = np.array([-1.57, 1.55, -1.57, -1.57])
         step = np.clip(target - q, -.04, .04)
         q_next = q + step
         dq_next = step / max(self.observation_dt, 1e-3)
@@ -676,7 +680,7 @@ class GraspPlanner:
                     continue
                 goal = self._transit_waypoint(name, home_goal)
                 position, rotation = errors(self.poses[name], goal)
-                guide_w = float(self.options.get('joint_guide_weight', 12.))
+                guide_w = float(self.options.get('joint_guide_weight', 6.))
                 q_home = np.asarray(model.q_ref, dtype=float).copy()
                 q_home[0] = float((q_home[0] + np.pi) % (2.*np.pi) - np.pi)
                 commands[name] = dict(goal=goal, phase='return_home', position_error_m=max(position, .5),
@@ -703,6 +707,8 @@ class GraspPlanner:
                     command['goal'] = esc
                     command['position_error_m'] = max(pos_e, .5) if command['phase'] == 'return_home' else pos_e
                     command['rotation_error_rad'] = rot_e
+                    command['q_goal'] = None
+                    command['q_guide_weight'] = 0.
         self.command_keys = keys
         outputs = self.fleet.step(frame, self.states, commands, self.stats)
         for name, command in commands.items():

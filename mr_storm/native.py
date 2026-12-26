@@ -101,6 +101,18 @@ class SingularityBoundCost(BoundCost):
         if q.shape[-1] >= 1 and self.singularity_weight > 0.:
             base_wind_pen = torch.relu(torch.abs(q[..., 0]) - float(np.pi)).pow(2)
             cost = cost + (15. * self.singularity_weight) * base_wind_pen
+        if q.shape[-1] >= 3 and self.singularity_weight > 0.:
+            q1, q2 = q[..., 1], q[..., 2]
+            z_elbow_rel = -0.425 * torch.sin(q1)
+            z_wrist_rel = z_elbow_rel - 0.39225 * torch.sin(q1 + q2)
+            # 1) Keep elbow strictly above shoulder (valid for both base-rotated and overhead-flipped branches)
+            elbow_low_pen = torch.relu(0.18 - z_elbow_rel).pow(2)
+            # 2) Whenever the wrist is near conveyor/placement height (z_wrist_rel < 0.38 m),
+            #    enforce relative elbow-up (z_elbow_rel >= z_wrist_rel + 0.05 m).
+            #    During high overhead flip (z_wrist_rel > 0.55 m), low_wrist_mask -> 0 so flipping stays free.
+            low_wrist_mask = torch.sigmoid(14.0 * (0.38 - z_wrist_rel))
+            elbow_down_pen = low_wrist_mask * torch.relu(0.05 - (z_elbow_rel - z_wrist_rel)).pow(2)
+            cost = cost + (300. * self.singularity_weight) * elbow_low_pen + (250. * self.singularity_weight) * elbow_down_pen
         if self.q_goal is not None and self.q_guide_weight > 0.:
             target = torch.as_tensor(self.q_goal, device=q.device, dtype=q.dtype)
             if self._guide_vec is None or self._guide_vec.device != q.device or self._guide_vec.dtype != q.dtype:
