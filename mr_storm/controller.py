@@ -105,7 +105,9 @@ class GraspPlanner:
         self.placement_zones = (layout.get('placement_zones') or build_placement_zones(
             {name: data['base_pose'] for name, data in workspaces.items()})) if self.requires_placement else {}
         self.static_wait_avoidance = bool(priority_order and options.get('static_wait_avoidance', True))
+        self.idle_wait_avoidance = bool(self.static_wait_avoidance or options.get('idle_wait_avoidance', False))
         self.options['static_wait_avoidance'] = self.static_wait_avoidance
+        self.options['idle_wait_avoidance'] = bool(options.get('idle_wait_avoidance', False))
         self.wait_goals = {}
         self.bases = {}
         self.active_avoid_goals = {}
@@ -132,7 +134,7 @@ class GraspPlanner:
             model = SerialArm(data['axes'], data['points'], data['home'], data['q_ref'],
                               Limits(**data['joint_limits']))
             self.models[name] = model
-            if self.static_wait_avoidance:
+            if self.idle_wait_avoidance:
                 position = (self.bases[name] @ np.array([.22, -.18, .38, 1.]))[:3]
                 ready = []
                 for orientation in perpendicular_jaw_orientations(CONVEYOR_DIRECTION):
@@ -507,15 +509,25 @@ class GraspPlanner:
             return goal
         u_cur = cur_local[:2] / r_cur
         u_goal = goal_local[:2] / r_goal
-        if float(np.dot(u_cur, u_goal)) >= -.26:
+        q0 = float(self.states[name][0][0]) if name in getattr(self, 'states', {}) else 0.
+        cross = float(u_cur[0]*u_goal[1] - u_cur[1]*u_goal[0])
+        dot = float(np.dot(u_cur, u_goal))
+        winding_further = (q0 < -2.2 and cross < -.15) or (q0 > 2.2 and cross > .15)
+        if dot >= -.26 and not winding_further:
             return goal
-        bisector = u_cur + u_goal
-        if float(np.linalg.norm(bisector)) < .15:
-            cand_a = np.array([-u_cur[1], u_cur[0]])
-            cand_b = -cand_a
-            bisector = cand_a if cand_a[1] >= cand_b[1] else cand_b
+        ccw = np.array([-u_cur[1], u_cur[0]])
+        cw = -ccw
+        if abs(q0) > 2.2:
+            bisector = ccw if q0 < 0. else cw
         else:
-            bisector = bisector / float(np.linalg.norm(bisector))
+            bisector = u_cur + u_goal
+            if float(np.linalg.norm(bisector)) < .15:
+                if abs(q0) > .2:
+                    bisector = ccw if q0 < 0. else cw
+                else:
+                    bisector = ccw if ccw[1] >= cw[1] else cw
+            else:
+                bisector = bisector / float(np.linalg.norm(bisector))
         r_mid = float(np.clip(.5*(r_cur + r_goal), r_min, r_max))
         z_mid = float(np.clip(max(cur_local[2], goal_local[2], z_min), z_min, max(z_min + .10, .46)))
         mid_local = np.array([bisector[0]*r_mid, bisector[1]*r_mid, z_mid, 1.])
@@ -579,7 +591,7 @@ class GraspPlanner:
             command = self._target(task, frame.time)
             if task.failure_reason is None:
                 commands[task.robot_id] = command
-        if getattr(self, 'static_wait_avoidance', False) and commands:
+        if getattr(self, 'idle_wait_avoidance', getattr(self, 'static_wait_avoidance', False)) and commands:
             active_arms = list(commands)
             neighbors = getattr(self, 'conflict_neighbors', None)
             for name in self.wait_goals:

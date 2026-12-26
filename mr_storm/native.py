@@ -78,7 +78,7 @@ class DeadlinePoseCost(PoseCost):
 
 
 class SingularityBoundCost(BoundCost):
-    """Add lightweight UR5 elbow/wrist analytical singularity penalty to BoundCost."""
+    """Add lightweight UR5 singularity, base-unwind, and shoulder-flip penalties to BoundCost."""
 
     def __init__(self, config, singularity_weight):
         super().__init__(config)
@@ -90,7 +90,9 @@ class SingularityBoundCost(BoundCost):
         if q.shape[-1] >= 5 and self.singularity_weight > 0.:
             elbow_pen = torch.relu(.35 - torch.abs(torch.sin(q[..., 2]))).pow(2)
             wrist_pen = torch.relu(.30 - torch.abs(torch.sin(q[..., 4]))).pow(2)
-            cost = cost + self.singularity_weight * (elbow_pen + wrist_pen)
+            base_wind_pen = torch.relu(torch.abs(q[..., 0]) - float(np.pi)).pow(2)
+            shoulder_flip_pen = (torch.relu(-2.60 - q[..., 1]) + torch.relu(q[..., 1] + .25)).pow(2)
+            cost = cost + self.singularity_weight * (elbow_pen + wrist_pen + base_wind_pen + shoulder_flip_pen)
         return cost
 
 
@@ -106,6 +108,7 @@ class NativeFleet:
         self.reported_failures = {}
         self.mode = options.get('planning_mode', 'sync')
         self.static_avoidance = bool(options.get('static_priority_order') and options.get('static_wait_avoidance', True))
+        self.idle_avoidance = bool(options.get('idle_wait_avoidance', False))
         self.static_priority_ratio = options.get('static_priority_collision_ratio', 3.)
         self.intercept_clearance_m = options.get('approach_height', 0.)
         self.intercept_clearance_weight = options.get('intercept_clearance_weight', 0.)
@@ -476,7 +479,7 @@ class NativeFleet:
                                          cuda_events=self.profiling.get('cuda_events', True))
         outputs = {}
         order = list(enumerate(self.names))
-        if self.static_avoidance:
+        if self.static_avoidance or self.idle_avoidance:
             order.sort(key=lambda pair: commands.get(pair[1], {}).get('priority_role') == 'yield')
         for i, name in order:
             if name not in commands:
@@ -485,7 +488,7 @@ class NativeFleet:
                 measured[name] = self._prepare(i, name, states[name], commands[name], frame)
             outputs[name] = self._solve(i, name, frame, states[name], commands[name], measured[name], stats, timing)
             outputs[name].update(source_frame=frame.frame, source_time_s=frame.time)
-            if self.static_avoidance:
+            if self.static_avoidance or self.idle_avoidance:
                 # Publish the freshly optimized high-priority trajectory before
                 # a yielding arm evaluates its own rollout.
                 self._prepare(i, name, states[name], commands[name], frame)
