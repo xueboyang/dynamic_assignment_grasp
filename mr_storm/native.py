@@ -78,21 +78,36 @@ class DeadlinePoseCost(PoseCost):
 
 
 class SingularityBoundCost(BoundCost):
-    """Add lightweight UR5 singularity, base-unwind, and shoulder-flip penalties to BoundCost."""
+    """Add base-unwind safety and optional joint-space goal guidance to BoundCost."""
 
     def __init__(self, config, singularity_weight):
         super().__init__(config)
         self.singularity_weight = float(singularity_weight)
+        self.q_goal = None
+        self.q_guide_weight = 0.
+        self._guide_vec = None
+
+    def set_goal_guidance(self, q_goal, weight=0.):
+        if q_goal is None or weight <= 0.:
+            self.q_goal = None
+            self.q_guide_weight = 0.
+            return
+        self.q_goal = np.asarray(q_goal, dtype=np.float32)
+        self.q_guide_weight = float(weight)
 
     def forward(self, state_batch, retract_state=None, batch_retract_state_idx=None):
         cost = super().forward(state_batch, retract_state, batch_retract_state_idx)
         q = state_batch.position
-        if q.shape[-1] >= 5 and self.singularity_weight > 0.:
-            elbow_pen = torch.relu(.35 - torch.abs(torch.sin(q[..., 2]))).pow(2)
-            wrist_pen = torch.relu(.30 - torch.abs(torch.sin(q[..., 4]))).pow(2)
+        if q.shape[-1] >= 1 and self.singularity_weight > 0.:
             base_wind_pen = torch.relu(torch.abs(q[..., 0]) - float(np.pi)).pow(2)
-            shoulder_flip_pen = (torch.relu(-2.60 - q[..., 1]) + torch.relu(q[..., 1] + .25)).pow(2)
-            cost = cost + self.singularity_weight * (elbow_pen + wrist_pen + 25. * (base_wind_pen + shoulder_flip_pen))
+            cost = cost + (15. * self.singularity_weight) * base_wind_pen
+        if self.q_goal is not None and self.q_guide_weight > 0.:
+            target = torch.as_tensor(self.q_goal, device=q.device, dtype=q.dtype)
+            if self._guide_vec is None or self._guide_vec.device != q.device or self._guide_vec.dtype != q.dtype:
+                self._guide_vec = torch.tensor([1.5, 1.5, 1.2, .8, .8, .5], device=q.device, dtype=q.dtype)
+            n = min(q.shape[-1], target.shape[-1], self._guide_vec.shape[-1])
+            diff = q[..., :n] - target[:n]
+            cost = cost + self.q_guide_weight * (diff.pow(2) * self._guide_vec[:n]).sum(dim=-1)
         return cost
 
 
@@ -104,6 +119,7 @@ class NativeFleet:
         self.profiling = options['profiling']
         self.planners = {}
         self.deadline_costs = {}
+        self.bound_costs = {}
         self.previous = {}
         self.reported_failures = {}
         self.mode = options.get('planning_mode', 'sync')
@@ -205,8 +221,11 @@ class NativeFleet:
                 rollout.goal_cost = cost
                 self.deadline_costs[name] = cost
             singularity_weight = float(options.get('singularity_weight', 0.))
-            if singularity_weight > 0. and hasattr(rollout, 'bound_cost') and rollout.bound_cost.enabled:
-                rollout.bound_cost = SingularityBoundCost(deepcopy(rollout.cost_cfg.bound_cfg), singularity_weight)
+            joint_guide_weight = float(options.get('joint_guide_weight', 12.))
+            if (singularity_weight > 0. or joint_guide_weight > 0.) and hasattr(rollout, 'bound_cost') and rollout.bound_cost.enabled:
+                bound_cost = SingularityBoundCost(deepcopy(rollout.cost_cfg.bound_cfg), singularity_weight)
+                rollout.bound_cost = bound_cost
+                self.bound_costs[name] = bound_cost
             predictor = planner.get_col_pred()
             if predictor is None or predictor.robot_id != i or planner.ordered_j_names != self.joints:
                 raise RuntimeError(f'{name}: inconsistent dynamic obstacle context or UR5 joint order')
@@ -327,6 +346,8 @@ class NativeFleet:
                 deadline_metadata['descent_deadline'] = dict(
                     grasp_time_remaining_s=target['grasp_time_remaining_s'],
                     phase_time_remaining_s=remaining, **details)
+        if name in self.bound_costs:
+            self.bound_costs[name].set_goal_guidance(target.get('q_goal'), float(target.get('q_guide_weight', 0.)))
         input_ms = (perf_counter()-started)*1000
         begin_ns = perf_counter_ns()
         action = planner.yield_action({planner.ee_link_name: goal})

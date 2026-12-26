@@ -384,10 +384,7 @@ class GraspPlanner:
             # Hold above the selected interception pose until the scheduled
             # descent interval begins.
             phase = 'intercept'
-            cand = getattr(self, 'selected_grasps', {}).get(task.task_id)
-            target_q0 = float(cand.q_pregrasp[0]) if cand is not None else None
-            goal = (self._transit_waypoint(task.robot_id, pregrasp, target_q0=target_q0)
-                    if descent_start-now > .35 else pregrasp)
+            goal = self._transit_waypoint(task.robot_id, pregrasp) if descent_start-now > .35 else pregrasp
         elif now+1e-6 < close_start:
             if not getattr(task, 'descent_started', False):
                 pre_pos_tol = self.options.get('pregrasp_tolerance_m', self.options['grasp_tolerance_m'])
@@ -416,12 +413,27 @@ class GraspPlanner:
             phase, goal = 'descend', low_goal
         closed_width = float(self.options.get('closed_width_m', .045))
         position, rotation = errors(self.poses[task.robot_id], goal)
+        q_goal = None
+        q_guide_weight = 0.
+        guide_w = float(self.options.get('joint_guide_weight', 12.))
+        if guide_w > 0. and position > .12:
+            if phase == 'intercept' and descent_start-now > .35:
+                cand = getattr(self, 'selected_grasps', {}).get(task.task_id)
+                pref = cand.q_pregrasp if cand is not None else None
+                q_goal = self._best_ik_goal(task.robot_id, pregrasp, preferred_q=pref)
+            elif phase == 'transfer' and task.grasp_confirmed:
+                state = self.placement_states.get(task.task_id)
+                if state is not None and state.pre_place_goal is not None and not state.pre_place_reached:
+                    q_goal = self._best_ik_goal(task.robot_id, state.pre_place_goal)
+            if q_goal is not None:
+                q_guide_weight = guide_w
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
                     task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
                     width_m=closed_width if phase in ('close', 'lift', 'transfer') else .09,
                     grasp_time_remaining_s=task.grasp_time-now,
                     pregrasp_time_remaining_s=descent_start-now,
-                    latest_close_remaining_s=self._latest_close(task)-now, priority_role='task')
+                    latest_close_remaining_s=self._latest_close(task)-now, priority_role='task',
+                    q_goal=q_goal, q_guide_weight=q_guide_weight)
 
     def _target(self, task, now):
         if getattr(self, 'requires_placement', False):
@@ -505,46 +517,52 @@ class GraspPlanner:
             candidates.append(pose)
         return min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
 
-    def _transit_waypoint(self, name, goal, *, target_q0=None, r_min=.42, r_max=.50, z_min=.52):
-        """Three-stage high-clearance cross-belt guidance: lift above belt, rotate along q0 in [-pi,pi], then descend."""
+    def _best_ik_goal(self, name, goal, preferred_q=None):
+        """Pick the lowest-time IK branch (base rotation vs overhead flip) with |q0| <= pi."""
+        if name not in getattr(self, 'models', {}) or name not in getattr(self, 'states', {}):
+            return None
+        model = self.models[name]
+        q_cur = np.asarray(self.states[name][0], dtype=float)
+        seeds = [q_cur]
+        if preferred_q is not None:
+            seeds.append(np.asarray(preferred_q, dtype=float))
+        if getattr(self, 'bases', None) and name in self.bases:
+            goal_local = (np.linalg.inv(self.bases[name]) @ np.r_[goal[:3, 3], 1.])[:3]
+            az = float(np.arctan2(goal_local[1], goal_local[0]))
+            seeds.append(np.array([az, -1.65, 1.55, -1.47, -1.57, 0.]))
+            seeds.append(np.array([float((q_cur[0] + np.pi) % (2.*np.pi) - np.pi), -1.25, -1.55, -.35, 1.57, 0.]))
+        best_q, best_time = None, float('inf')
+        low, high = model.limits.lower, model.limits.upper
+        for seed in seeds:
+            try:
+                q_sol = np.asarray(model.ik(goal, seed), dtype=float)
+            except ValueError:
+                continue
+            q_sol[0] = float((q_sol[0] + np.pi) % (2.*np.pi) - np.pi)
+            if np.any(q_sol < low - 1e-4) or np.any(q_sol > high + 1e-4):
+                continue
+            move_t = minimum_joint_move_time(q_cur, q_sol, model.limits)
+            if move_t < best_time:
+                best_time = move_t
+                best_q = q_sol
+        return best_q
+
+    def _transit_waypoint(self, name, goal, *, r_min=.42, r_max=.50, z_min=.48):
+        """Lift above the conveyor before large cross-workspace moves without forcing base-only rotation."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
             return goal
         cur_world = self.poses[name][:3, 3]
         goal_world = goal[:3, 3]
-        if float(np.linalg.norm(goal_world - cur_world)) < .32:
+        if float(np.linalg.norm(goal_world[:2] - cur_world[:2])) < .45:
             return goal
         base = self.bases[name]
         inv_base = np.linalg.inv(base)
         cur_local = (inv_base @ np.r_[cur_world, 1.])[:3]
-        goal_local = (inv_base @ np.r_[goal_world, 1.])[:3]
-        r_cur = float(np.linalg.norm(cur_local[:2]))
-        r_goal = float(np.linalg.norm(goal_local[:2]))
-        if r_cur < .15 or r_goal < .15:
+        if cur_local[2] >= z_min - .06:
             return goal
-        cur_az = float(np.arctan2(cur_local[1], cur_local[0]))
-        goal_az = float(np.arctan2(goal_local[1], goal_local[0]))
-        q0 = float(self.states[name][0][0]) if name in getattr(self, 'states', {}) else 0.
-        if target_q0 is not None:
-            goal_q0 = float((target_q0 + np.pi) % (2.*np.pi) - np.pi)
-            delta = goal_q0 - q0
-        else:
-            raw = float((goal_az - cur_az + np.pi) % (2.*np.pi) - np.pi)
-            if q0 + raw > np.pi:
-                delta = raw - 2.*np.pi
-            elif q0 + raw < -np.pi:
-                delta = raw + 2.*np.pi
-            else:
-                delta = raw
-        if abs(delta) <= .78:
-            return goal
-        r_mid = float(np.clip(.5*(r_cur + r_goal), r_min, r_max))
-        z_mid = float(np.clip(max(cur_local[2], goal_local[2], z_min), z_min, max(z_min + .08, .58)))
-        if abs(delta) > 1.35 and cur_local[2] < z_min - .05:
-            step_az = cur_az + float(np.copysign(min(abs(delta), .25), delta))
-            r_mid = float(np.clip(r_cur, r_min, r_max))
-        else:
-            step_az = cur_az + float(np.copysign(min(abs(delta), 1.05), delta))
-        mid_local = np.array([float(np.cos(step_az))*r_mid, float(np.sin(step_az))*r_mid, z_mid, 1.])
+        r_cur = float(np.clip(np.linalg.norm(cur_local[:2]), r_min, r_max))
+        az = float(np.arctan2(cur_local[1], cur_local[0]))
+        mid_local = np.array([float(np.cos(az))*r_cur, float(np.sin(az))*r_cur, z_min, 1.])
         waypoint = self._closest_z_symmetric(name, goal)
         waypoint[:3, 3] = (base @ mid_local)[:3]
         return waypoint
@@ -655,11 +673,16 @@ class GraspPlanner:
                 home_pos_err, home_rot_err = errors(self.poses[name], home_goal)
                 if home_pos_err <= .04 and home_rot_err <= .25:
                     continue
-                goal = self._transit_waypoint(name, home_goal, target_q0=float(model.q_ref[0]))
+                goal = self._transit_waypoint(name, home_goal)
                 position, rotation = errors(self.poses[name], goal)
+                guide_w = float(self.options.get('joint_guide_weight', 12.))
+                q_home = np.asarray(model.q_ref, dtype=float).copy()
+                q_home[0] = float((q_home[0] + np.pi) % (2.*np.pi) - np.pi)
                 commands[name] = dict(goal=goal, phase='return_home', position_error_m=max(position, .5),
                                       rotation_error_rad=rotation, task_id='home_'+name, object_id=None,
-                                      revision=0, width_m=.09, priority_role='yield')
+                                      revision=0, width_m=.09, priority_role='yield',
+                                      q_goal=q_home if home_pos_err > .12 else None,
+                                      q_guide_weight=guide_w if home_pos_err > .12 else 0.)
         keys = {name: (command['task_id'], command['revision'], command['phase'])
                 for name, command in commands.items()}
         for name in list(self.moving):
