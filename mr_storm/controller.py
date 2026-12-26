@@ -375,7 +375,7 @@ class GraspPlanner:
             if phase == 'lift':
                 goal = state.lift_goal
             elif phase == 'transfer' and state.pre_place_goal is not None and not state.pre_place_reached:
-                goal = self._transit_waypoint(task.robot_id, state.pre_place_goal)
+                goal = self._transit_waypoint(task.robot_id, state.pre_place_goal, avoid_base=True)
             else:
                 goal = state.release_goal
         elif task.close_started_at is not None:
@@ -385,7 +385,7 @@ class GraspPlanner:
             # Hold above the selected interception pose until the scheduled
             # descent interval begins.
             phase = 'intercept'
-            goal = self._transit_waypoint(task.robot_id, pregrasp) if descent_start-now > .35 else pregrasp
+            goal = self._transit_waypoint(task.robot_id, pregrasp, avoid_base=False) if descent_start-now > .35 else pregrasp
         elif now+1e-6 < close_start:
             if not getattr(task, 'descent_started', False):
                 pre_pos_tol = self.options.get('pregrasp_tolerance_m', self.options['grasp_tolerance_m'])
@@ -421,13 +421,17 @@ class GraspPlanner:
             if phase == 'intercept' and descent_start-now > .30:
                 q_goal = self._analytic_elbow_up_guide(
                     task.robot_id, pregrasp, branch_key=(task.task_id, 'intercept'))
+                if q_goal is not None:
+                    q_guide_weight = guide_w
             elif phase == 'transfer' and task.grasp_confirmed:
                 state = self.placement_states.get(task.task_id)
                 if state is not None and state.pre_place_goal is not None and not state.pre_place_reached:
+                    # Always approach the close-in placement platform in clean front elbow-up posture
                     q_goal = self._analytic_elbow_up_guide(
-                        task.robot_id, state.pre_place_goal, branch_key=(task.task_id, 'transfer'))
-            if q_goal is not None:
-                q_guide_weight = guide_w
+                        task.robot_id, state.pre_place_goal,
+                        branch_key=(task.task_id, 'transfer'), force_branch='front')
+                    if q_goal is not None:
+                        q_guide_weight = max(guide_w, 10.)
         return dict(goal=goal, phase=phase, position_error_m=position, rotation_error_rad=rotation,
                     task_id=task.task_id, object_id=task.object_id, revision=item['trajectory_revision'],
                     width_m=closed_width if phase in ('close', 'lift', 'transfer') else .09,
@@ -518,16 +522,18 @@ class GraspPlanner:
             candidates.append(pose)
         return min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
 
-    def _analytic_elbow_up_guide(self, name, goal, branch_key=None):
+    def _analytic_elbow_up_guide(self, name, goal, branch_key=None, force_branch=None):
         """Zero-IK closed-form 3-joint (q0, q1, q2) elbow-up guide; chooses base rotation vs overhead flip by cost."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'states', {}):
             return None
-        q_cur = np.asarray(self.states[name][0], dtype=float)[:3]
+        q_full = np.asarray(self.states[name][0], dtype=float)
+        q_cur = q_full[:3]
         goal_local = (np.linalg.inv(self.bases[name]) @ np.r_[goal[:3, 3], 1.])[:3]
         L1, L2 = .425, .39225
+        r_raw = float(np.hypot(goal_local[0], goal_local[1]))
         az = float(np.arctan2(goal_local[1], goal_local[0]))
         az_back = float((az + np.pi + np.pi) % (2.*np.pi) - np.pi)
-        r = float(np.clip(np.hypot(goal_local[0], goal_local[1]), .12, L1 + L2 - .03))
+        r = float(np.clip(r_raw, .12, L1 + L2 - .03))
         dz = float((goal_local[2] + .172) - .089159)
         d = float(np.clip(np.hypot(r, dz), .12, L1 + L2 - .02))
         cos_b = float(np.clip((L1*L1 + L2*L2 - d*d) / (2.*L1*L2), -1., 1.))
@@ -536,35 +542,59 @@ class GraspPlanner:
         phi_alpha = float(np.arctan2(dz, r) + np.arccos(cos_a))
         q_front = np.array([az, -phi_alpha, bend], dtype=float)
         q_back = np.array([az_back, -(np.pi - phi_alpha), -bend], dtype=float)
+        if force_branch in ('front', 'back'):
+            return q_front if force_branch == 'front' else q_back
         cache = getattr(self, '_branch_cache', None)
         if cache is None:
             cache = {}
             self._branch_cache = cache
         branch = cache.get((name, branch_key)) if branch_key is not None else None
         if branch is None:
-            cost_front = float(np.max(np.abs(q_front - q_cur)))
-            cost_back = float(np.max(np.abs(q_back - q_cur)))
-            branch = 'front' if cost_front <= cost_back else 'back'
+            if r_raw < .42:
+                # Close-in targets fold into shoulder self-collision under back branch
+                branch = 'front'
+            else:
+                w4_front = abs(float(q_full[4]) + .5*np.pi) if len(q_full) > 4 else 0.
+                w4_back = abs(float(q_full[4]) - .5*np.pi) if len(q_full) > 4 else 0.
+                cost_front = float(np.max(np.abs(q_front - q_cur))) + .35 * w4_front
+                cost_back = float(np.max(np.abs(q_back - q_cur))) + .35 * w4_back + .20
+                branch = 'front' if cost_front <= cost_back else 'back'
             if branch_key is not None:
                 cache[(name, branch_key)] = branch
         return q_front if branch == 'front' else q_back
 
-    def _transit_waypoint(self, name, goal, *, r_min=.42, r_max=.50, z_min=.48):
-        """Lift above the conveyor before large cross-workspace moves without forcing base-only rotation."""
+    def _transit_waypoint(self, name, goal, *, r_min=.44, r_max=.50, z_min=.50, avoid_base=True):
+        """Route around shoulder dead-zone on cross-base transfers and lift above conveyor when low."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
             return goal
         cur_world = self.poses[name][:3, 3]
         goal_world = goal[:3, 3]
-        if float(np.linalg.norm(goal_world[:2] - cur_world[:2])) < .45:
+        if float(np.linalg.norm(goal_world[:2] - cur_world[:2])) < .40:
             return goal
         base = self.bases[name]
         inv_base = np.linalg.inv(base)
         cur_local = (inv_base @ np.r_[cur_world, 1.])[:3]
-        if cur_local[2] >= z_min - .06:
+        goal_local = (inv_base @ np.r_[goal_world, 1.])[:3]
+        p0, p1 = cur_local[:2], goal_local[:2]
+        dxy = p1 - p0
+        denom = float(np.dot(dxy, dxy))
+        t_near = float(np.clip(-np.dot(p0, dxy) / max(denom, 1e-9), 0., 1.))
+        seg_min_r = float(np.linalg.norm(p0 + t_near * dxy))
+        az0 = float(np.arctan2(p0[1], p0[0]))
+        az1 = float(np.arctan2(p1[1], p1[0]))
+        delta_az = float((az1 - az0 + np.pi) % (2.*np.pi) - np.pi)
+        if avoid_base and seg_min_r < .32 and abs(delta_az) > 1.25:
+            step_az = float(np.clip(delta_az, -1.1, 1.1))
+            az_mid = az0 + step_az
+            r_mid = .46
+            mid_local = np.array([float(np.cos(az_mid))*r_mid, float(np.sin(az_mid))*r_mid, z_min, 1.])
+            waypoint = self._closest_z_symmetric(name, goal)
+            waypoint[:3, 3] = (base @ mid_local)[:3]
+            return waypoint
+        if cur_local[2] >= z_min - .08:
             return goal
-        r_cur = float(np.clip(np.linalg.norm(cur_local[:2]), r_min, r_max))
-        az = float(np.arctan2(cur_local[1], cur_local[0]))
-        mid_local = np.array([float(np.cos(az))*r_cur, float(np.sin(az))*r_cur, z_min, 1.])
+        r_cur = float(np.clip(np.linalg.norm(p0), r_min, r_max))
+        mid_local = np.array([float(np.cos(az0))*r_cur, float(np.sin(az0))*r_cur, z_min, 1.])
         waypoint = self._closest_z_symmetric(name, goal)
         waypoint[:3, 3] = (base @ mid_local)[:3]
         return waypoint

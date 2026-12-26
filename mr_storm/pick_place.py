@@ -47,10 +47,10 @@ def release_goal(model, zone, objects, object_id, reference_rotation=None):
     return None
 
 
-def pre_place_goal(drop_goal, zone, clearance_m=.18):
+def pre_place_goal(drop_goal, zone, clearance_m=.22):
     """Hover pose directly above the release slot to prevent low-altitude sweeping."""
     hover = drop_goal.copy()
-    hover[2, 3] = max(float(drop_goal[2, 3]) + .08, float(zone['surface_z_m']) + clearance_m)
+    hover[2, 3] = max(float(drop_goal[2, 3]) + .12, float(zone['surface_z_m']) + clearance_m)
     return hover
 
 
