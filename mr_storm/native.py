@@ -92,7 +92,7 @@ class SingularityBoundCost(BoundCost):
             wrist_pen = torch.relu(.30 - torch.abs(torch.sin(q[..., 4]))).pow(2)
             base_wind_pen = torch.relu(torch.abs(q[..., 0]) - float(np.pi)).pow(2)
             shoulder_flip_pen = (torch.relu(-2.60 - q[..., 1]) + torch.relu(q[..., 1] + .25)).pow(2)
-            cost = cost + self.singularity_weight * (elbow_pen + wrist_pen + base_wind_pen + shoulder_flip_pen)
+            cost = cost + self.singularity_weight * (elbow_pen + wrist_pen + 25. * (base_wind_pen + shoulder_flip_pen))
         return cost
 
 

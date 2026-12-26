@@ -71,17 +71,23 @@ def grasp_candidates(item, model, q0, approach_height, lift_height, sphere_fk, *
     prefer_parallel = perp_blocked and not para_blocked
     valid = []
     configs = []
+    yaws = []
     for yaw in (0, 90, -90, 180):
         target = original.copy()
         target[:3, :3] = original[:3, :3] @ Rotation.from_euler('z', yaw, degrees=True).as_matrix()
         # TCP X is the finger closing axis. Normally keep the jaw corridor open
         # along conveyor motion; rotate 90 deg when a side-by-side neighbor blocks ±X.
         alignment = abs(float(np.dot(target[:3, 0], motion)))
-        if prefer_parallel:
-            if alignment < 1.-jaw_alignment_tolerance:
-                continue
-        elif alignment > jaw_alignment_tolerance:
-            continue
+        yaws.append((yaw, target, alignment))
+    if prefer_parallel:
+        best = max(a for _, _, a in yaws)
+        cutoff = min(1.-jaw_alignment_tolerance, best-1e-3)
+        selected_yaws = [(yaw, target, a) for yaw, target, a in yaws if a >= cutoff]
+    else:
+        best = min(a for _, _, a in yaws)
+        cutoff = max(jaw_alignment_tolerance, best+1e-3)
+        selected_yaws = [(yaw, target, a) for yaw, target, a in yaws if a <= cutoff]
+    for yaw, target, alignment in selected_yaws:
         pregrasp = target.copy()
         pregrasp[2, 3] += approach_height
         lift = target.copy()

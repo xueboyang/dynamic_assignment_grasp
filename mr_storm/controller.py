@@ -491,7 +491,7 @@ class GraspPlanner:
         if jaw_captured and rise >= required_rise-1e-6:
             self.physical_lift_candidates.add(task_id)
 
-    def _transit_waypoint(self, name, goal, *, r_min=.38, r_max=.48, z_min=.36):
+    def _transit_waypoint(self, name, goal, *, r_min=.44, r_max=.52, z_min=.40):
         """Insert a high lateral midpoint when swinging >105 deg across the robot base."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
             return goal
@@ -531,7 +531,14 @@ class GraspPlanner:
         r_mid = float(np.clip(.5*(r_cur + r_goal), r_min, r_max))
         z_mid = float(np.clip(max(cur_local[2], goal_local[2], z_min), z_min, max(z_min + .10, .46)))
         mid_local = np.array([bisector[0]*r_mid, bisector[1]*r_mid, z_mid, 1.])
-        waypoint = goal.copy()
+        candidates = []
+        for angle in (0., .5*np.pi, np.pi, 1.5*np.pi):
+            c, s = float(np.cos(angle)), float(np.sin(angle))
+            rot_z = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
+            pose = goal.copy()
+            pose[:3, :3] = goal[:3, :3] @ rot_z
+            candidates.append(pose)
+        waypoint = min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
         waypoint[:3, 3] = (base @ mid_local)[:3]
         return waypoint
 
