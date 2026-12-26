@@ -11,7 +11,8 @@ from scipy.spatial.transform import Rotation
 
 from conveyor_scene.kinematics import Limits, SerialArm
 from conveyor_scene.placement import CONVEYOR_DIRECTION
-from .grasp_orientation import (grasp_candidates, perpendicular_jaw_orientations,
+from .grasp_orientation import (grasp_candidates, minimum_joint_move_time,
+                                perpendicular_jaw_orientations,
                                 select_orientations, apply_orientation)
 from .pick_place import PlacementState, release_goal, pre_place_goal, on_platform
 from conveyor_scene.layout import build_placement_zones
