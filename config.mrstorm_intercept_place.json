@@ -49,6 +49,7 @@
     "release_duration_s": 0.4,
     "closed_width_m": 0.036,
     "singularity_weight": 15.0,
+    "shoulder_lift_limits": [-2.10, -0.45],
     "return_to_home": true,
     "static_wait_avoidance": true,
     "idle_wait_avoidance": true,

@@ -542,16 +542,21 @@ class GraspPlanner:
         phi_alpha = float(np.arctan2(dz, r) + np.arccos(cos_a))
         q_front = np.array([az, -phi_alpha, bend], dtype=float)
         q_back = np.array([az_back, -(np.pi - phi_alpha), -bend], dtype=float)
+        q1_limits = self.options.get('shoulder_lift_limits')
+        q1_lo, q1_hi = (float(q1_limits[0]), float(q1_limits[1])) if q1_limits is not None else (-np.inf, np.inf)
         if force_branch in ('front', 'back'):
-            return q_front if force_branch == 'front' else q_back
+            chosen = q_front if force_branch == 'front' else q_back
+            chosen[1] = float(np.clip(chosen[1], q1_lo, q1_hi))
+            return chosen
         cache = getattr(self, '_branch_cache', None)
         if cache is None:
             cache = {}
             self._branch_cache = cache
         branch = cache.get((name, branch_key)) if branch_key is not None else None
         if branch is None:
-            if r_raw < .42:
-                # Close-in targets fold into shoulder self-collision under back branch
+            back_in_bounds = (q1_lo <= q_back[1] <= q1_hi)
+            if r_raw < .42 or not back_in_bounds:
+                # Close-in targets or back postures exceeding shoulder_lift_limits use front branch
                 branch = 'front'
             else:
                 w4_front = abs(float(q_full[4]) + .5*np.pi) if len(q_full) > 4 else 0.
@@ -561,7 +566,9 @@ class GraspPlanner:
                 branch = 'front' if cost_front <= cost_back else 'back'
             if branch_key is not None:
                 cache[(name, branch_key)] = branch
-        return q_front if branch == 'front' else q_back
+        chosen = q_front if branch == 'front' else q_back
+        chosen[1] = float(np.clip(chosen[1], q1_lo, q1_hi))
+        return chosen
 
     def _transit_waypoint(self, name, goal, *, r_min=.44, r_max=.50, z_min=.50, avoid_base=True):
         """Route around shoulder dead-zone on cross-base transfers and lift above conveyor when low."""

@@ -80,9 +80,10 @@ class DeadlinePoseCost(PoseCost):
 class SingularityBoundCost(BoundCost):
     """Add base-unwind safety and optional joint-space goal guidance to BoundCost."""
 
-    def __init__(self, config, singularity_weight):
+    def __init__(self, config, singularity_weight, q1_limits=None):
         super().__init__(config)
         self.singularity_weight = float(singularity_weight)
+        self.q1_limits = (float(q1_limits[0]), float(q1_limits[1])) if q1_limits is not None else None
         self.q_goal = None
         self.q_guide_weight = 0.
         self._guide_vec = None
@@ -101,6 +102,11 @@ class SingularityBoundCost(BoundCost):
         if q.shape[-1] >= 1 and self.singularity_weight > 0.:
             base_wind_pen = torch.relu(torch.abs(q[..., 0]) - float(np.pi)).pow(2)
             cost = cost + (15. * self.singularity_weight) * base_wind_pen
+        if q.shape[-1] >= 2 and self.q1_limits is not None:
+            q1 = q[..., 1]
+            q1_lo, q1_hi = self.q1_limits
+            q1_bound_pen = torch.relu(q1_lo - q1).pow(2) + torch.relu(q1 - q1_hi).pow(2)
+            cost = cost + (500. * max(self.singularity_weight, 10.)) * q1_bound_pen
         if q.shape[-1] >= 3 and self.singularity_weight > 0.:
             q1, q2 = q[..., 1], q[..., 2]
             z_elbow_rel = -0.425 * torch.sin(q1)
@@ -201,7 +207,8 @@ class NativeFleet:
                                            prior_rule=dynamic['prior_rule'],
                                            neighbor_pruning=dynamic['neighbor_pruning'],
                                            static_wait_avoidance=self.static_avoidance,
-                                           static_priority_collision_ratio=self.static_priority_ratio if self.static_avoidance else None)
+                                           static_priority_collision_ratio=self.static_priority_ratio if self.static_avoidance else None,
+                                           shoulder_lift_limits=options.get('shoulder_lift_limits'))
         print(json.dumps(dict(event='MRSTORM_COST_CONFIG', **self.effective_cost_options)), flush=True)
         self.neighbors = [[j for j in range(count) if j != i] for i in range(count)]
         for i, name in enumerate(self.names):
@@ -233,9 +240,10 @@ class NativeFleet:
                 rollout.goal_cost = cost
                 self.deadline_costs[name] = cost
             singularity_weight = float(options.get('singularity_weight', 0.))
-            joint_guide_weight = float(options.get('joint_guide_weight', 12.))
-            if (singularity_weight > 0. or joint_guide_weight > 0.) and hasattr(rollout, 'bound_cost') and rollout.bound_cost.enabled:
-                bound_cost = SingularityBoundCost(deepcopy(rollout.cost_cfg.bound_cfg), singularity_weight)
+            joint_guide_weight = float(options.get('joint_guide_weight', 6.))
+            q1_limits = options.get('shoulder_lift_limits')
+            if (singularity_weight > 0. or joint_guide_weight > 0. or q1_limits is not None) and hasattr(rollout, 'bound_cost') and rollout.bound_cost.enabled:
+                bound_cost = SingularityBoundCost(deepcopy(rollout.cost_cfg.bound_cfg), singularity_weight, q1_limits=q1_limits)
                 rollout.bound_cost = bound_cost
                 self.bound_costs[name] = bound_cost
             predictor = planner.get_col_pred()
