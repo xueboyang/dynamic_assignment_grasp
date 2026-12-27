@@ -349,7 +349,7 @@ class GraspPlanner:
     def _intercept_target(self, task, now):
         item = self.requests[task.task_id]
         observed = self.observed_objects.get(task.object_id)
-        low_goal = np.array(item['selected_target']['tcp_transform'], dtype=float)
+        low_goal = self._closest_jaw_symmetric(task.robot_id, np.array(item['selected_target']['tcp_transform'], dtype=float))
         pregrasp = low_goal.copy()
         pregrasp[2, 3] += self.options['approach_height']
         descent_start = task.grasp_time-self.options['close_duration']-self.options['descent_duration']
@@ -522,8 +522,16 @@ class GraspPlanner:
             candidates.append(pose)
         return min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
 
+    def _closest_jaw_symmetric(self, name, goal):
+        """Parallel-jaw gripper is 180-deg Z-symmetric; pick the closer flip to halve wrist_3 travel."""
+        if name not in getattr(self, 'poses', {}):
+            return goal
+        flipped = goal.copy()
+        flipped[:3, :3] = goal[:3, :3] @ np.diag([-1., -1., 1.])
+        return goal if errors(self.poses[name], goal)[1] <= errors(self.poses[name], flipped)[1] else flipped
+
     def _analytic_elbow_up_guide(self, name, goal, branch_key=None, force_branch=None):
-        """Zero-IK closed-form 3-joint (q0, q1, q2) elbow-up guide; chooses base rotation vs overhead flip by cost."""
+        """Zero-IK closed-form 5-joint (q0..q4) elbow-up + downward-wrist guide."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'states', {}):
             return None
         q_full = np.asarray(self.states[name][0], dtype=float)
@@ -545,30 +553,34 @@ class GraspPlanner:
         q1_limits = self.options.get('shoulder_lift_limits')
         q1_lo, q1_hi = (float(q1_limits[0]), float(q1_limits[1])) if q1_limits is not None else (-np.inf, np.inf)
         if force_branch in ('front', 'back'):
-            chosen = q_front if force_branch == 'front' else q_back
-            chosen[1] = float(np.clip(chosen[1], q1_lo, q1_hi))
-            return chosen
-        cache = getattr(self, '_branch_cache', None)
-        if cache is None:
-            cache = {}
-            self._branch_cache = cache
-        branch = cache.get((name, branch_key)) if branch_key is not None else None
-        if branch is None:
-            back_in_bounds = (q1_lo <= q_back[1] <= q1_hi)
-            if r_raw < .42 or not back_in_bounds:
-                # Close-in targets or back postures exceeding shoulder_lift_limits use front branch
-                branch = 'front'
-            else:
-                w4_front = abs(float(q_full[4]) + .5*np.pi) if len(q_full) > 4 else 0.
-                w4_back = abs(float(q_full[4]) - .5*np.pi) if len(q_full) > 4 else 0.
-                cost_front = float(np.max(np.abs(q_front - q_cur))) + .35 * w4_front
-                cost_back = float(np.max(np.abs(q_back - q_cur))) + .35 * w4_back + .20
-                branch = 'front' if cost_front <= cost_back else 'back'
-            if branch_key is not None:
-                cache[(name, branch_key)] = branch
-        chosen = q_front if branch == 'front' else q_back
-        chosen[1] = float(np.clip(chosen[1], q1_lo, q1_hi))
-        return chosen
+            branch = force_branch
+        else:
+            cache = getattr(self, '_branch_cache', None)
+            if cache is None:
+                cache = {}
+                self._branch_cache = cache
+            branch = cache.get((name, branch_key)) if branch_key is not None else None
+            if branch is None:
+                back_in_bounds = (q1_lo <= q_back[1] <= q1_hi)
+                if r_raw < .42 or not back_in_bounds:
+                    branch = 'front'
+                else:
+                    w4_front = abs(float(q_full[4]) + .5*np.pi) if len(q_full) > 4 else 0.
+                    w4_back = abs(float(q_full[4]) - .5*np.pi) if len(q_full) > 4 else 0.
+                    cost_front = float(np.max(np.abs(q_front - q_cur))) + .35 * w4_front
+                    cost_back = float(np.max(np.abs(q_back - q_cur))) + .35 * w4_back + .20
+                    branch = 'front' if cost_front <= cost_back else 'back'
+                if branch_key is not None:
+                    cache[(name, branch_key)] = branch
+        chosen3 = q_front.copy() if branch == 'front' else q_back.copy()
+        chosen3[1] = float(np.clip(chosen3[1], q1_lo, q1_hi))
+        if branch == 'front':
+            q3 = float(-.5*np.pi - (chosen3[1] + chosen3[2]))
+            q4 = float(-.5*np.pi)
+        else:
+            q3 = float((-1.5*np.pi - (chosen3[1] + chosen3[2]) + np.pi) % (2.*np.pi) - np.pi)
+            q4 = float(.5*np.pi)
+        return np.array([chosen3[0], chosen3[1], chosen3[2], q3, q4], dtype=float)
 
     def _transit_waypoint(self, name, goal, *, r_min=.44, r_max=.50, z_min=.50, avoid_base=True):
         """Route around shoulder dead-zone on cross-base transfers and lift above conveyor when low."""

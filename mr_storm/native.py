@@ -119,10 +119,14 @@ class SingularityBoundCost(BoundCost):
             low_wrist_mask = torch.sigmoid(14.0 * (0.38 - z_wrist_rel))
             elbow_down_pen = low_wrist_mask * torch.relu(0.05 - (z_elbow_rel - z_wrist_rel)).pow(2)
             cost = cost + (300. * self.singularity_weight) * elbow_low_pen + (250. * self.singularity_weight) * elbow_down_pen
+        if q.shape[-1] >= 5 and self.singularity_weight > 0.:
+            # Avoid UR5 wrist singularity (q4 -> 0 or +/-pi, where wrist_1 & wrist_3 align and lock up)
+            wrist_sing_pen = torch.relu(0.35 - torch.abs(torch.sin(q[..., 4]))).pow(2)
+            cost = cost + (80. * self.singularity_weight) * wrist_sing_pen
         if self.q_goal is not None and self.q_guide_weight > 0.:
             target = torch.as_tensor(self.q_goal, device=q.device, dtype=q.dtype)
             if self._guide_vec is None or self._guide_vec.device != q.device or self._guide_vec.dtype != q.dtype:
-                self._guide_vec = torch.tensor([1.5, 1.5, 1.2, .8, .8, .5], device=q.device, dtype=q.dtype)
+                self._guide_vec = torch.tensor([1.5, 1.5, 1.2, 1.0, 1.0, .5], device=q.device, dtype=q.dtype)
             n = min(q.shape[-1], target.shape[-1], self._guide_vec.shape[-1])
             diff = q[..., :n] - target[:n]
             cost = cost + self.q_guide_weight * (diff.pow(2) * self._guide_vec[:n]).sum(dim=-1)
