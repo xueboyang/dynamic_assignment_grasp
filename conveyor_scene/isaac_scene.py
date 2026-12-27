@@ -203,10 +203,11 @@ class ArmUnit:
 class Scene:
     """Configurable UR5 columns with parallel conveyors between them."""
     def __init__(self, asset=None, belt_speed=0.06, max_velocity=2., max_acceleration=5.,
-                 max_jerk=35., seed=None, n_robots=2, n_belts=None, n_objects=None, *, layout_variant='standard', placement_enabled=False):
-        self.layout = build_layout(n_robots, n_belts, variant=layout_variant)
+                 max_jerk=35., seed=None, n_robots=2, n_belts=None, n_objects=None, *,
+                 layout_variant='standard', row_spacing=None, placement_enabled=False):
+        self.layout = build_layout(n_robots, n_belts, row_spacing=row_spacing, variant=layout_variant)
         if placement_enabled:
-            self.layout.placement_zones = build_placement_zones(self.layout.robots)
+            self.layout.placement_zones = build_placement_zones(self.layout.robots, row_spacing=self.layout.row_spacing)
         self.n_robots, self.n_belts = self.layout.n_robots, self.layout.n_belts
         self.seed = int(np.random.SeedSequence().entropy) if seed is None else seed
         self.initial_object_positions, memberships, self.preparation_zones = place_objects(self.layout, n_objects, self.seed)

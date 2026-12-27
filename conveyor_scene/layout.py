@@ -30,15 +30,20 @@ class SceneLayout:
             placement_zones=self.placement_zones)
 
 
-def build_placement_zones(robots):
+def build_placement_zones(robots, row_spacing=1.2):
     """A passive receiving platform on the robot side of the conveyor."""
+    compact = row_spacing is not None and float(row_spacing) < 1.12
+    x_off = .28 if compact else .18
+    y_off = min(.38, float(row_spacing) * .30) if compact else .38
+    y_size = .26 if compact else .32
+    slot_step = .08 if compact else .09
     zones = {}
     for name, base in robots.items():
         base = np.asarray(base)
-        center = (base @ np.array([.18, .38, .05, 1.]))[:3]
-        slots = [(base @ np.array([.18, .38+offset, .17, 1.]))[:3].tolist()
-                 for offset in (0., -.09, .09)]
-        zones[name] = dict(center=center.tolist(), size=[.22, .32, .10],
+        center = (base @ np.array([x_off, y_off, .05, 1.]))[:3]
+        slots = [(base @ np.array([x_off, y_off+offset, .17, 1.]))[:3].tolist()
+                 for offset in (0., -slot_step, slot_step)]
+        zones[name] = dict(center=center.tolist(), size=[.22, y_size, .10],
                            slots=slots, surface_z_m=float(center[2]+.05))
     return zones
 
@@ -62,7 +67,7 @@ def build_layout(n_robots=2, n_belts=None, row_spacing=None, *, variant='standar
     if row_spacing is None:
         row_spacing = COMPACT16_ROW_SPACING_M if variant == 'compact16' else 1.2
     # Preparation zones move with the stations and must stay disjoint.
-    min_spacing = float(np.ptp(PREPARATION_BOUNDS_XY[:, 1])) if variant == 'compact16' else 1.
+    min_spacing = float(np.ptp(PREPARATION_BOUNDS_XY[:, 1]))
     if not np.isfinite(row_spacing) or row_spacing < min_spacing:
         raise ValueError(f'Row spacing must be at least {min_spacing:g} m for {variant}')
     stations = np.arange(max(columns), dtype=float)*row_spacing

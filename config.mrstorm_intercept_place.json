@@ -51,11 +51,13 @@
     "singularity_weight": 15.0,
     "shoulder_lift_limits": [-2.10, -0.45],
     "return_to_home": true,
+    "return_home_delay_s": 2.5,
     "static_wait_avoidance": true,
     "idle_wait_avoidance": true,
     "static_priority_collision_ratio": 3.0,
     "intercept_clearance_weight": 0.0
   },
+  "row_spacing": 0.90,
   "priority_mode": "dynamic",
   "static_priority_order": "auto",
   "static_priority_conflict_radius_m": 1.18,

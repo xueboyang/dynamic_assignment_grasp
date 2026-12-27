@@ -662,35 +662,29 @@ class GraspPlanner:
             candidates.append(pose)
         return min(candidates, key=lambda pose: errors(self.poses[name], pose)[1])
 
-    def _avoid_goal(self, name, commands):
-        if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'models', {}):
+    def _in_place_standby(self, name, z_min=.42):
+        """Latch current pose for in-place standby/avoidance, lifting slightly only if too close to the belt."""
+        cache = getattr(self, '_standby_poses', None)
+        if cache is None:
+            cache = {}
+            self._standby_poses = cache
+        if name in cache:
+            return cache[name]
+        if name not in getattr(self, 'poses', {}):
             return self.wait_goals[name]
-        active_key = tuple(sorted((k, v['task_id']) for k, v in commands.items() if v.get('priority_role') != 'yield'))
-        cache = getattr(self, 'active_avoid_goals', None)
-        if cache is not None and name in cache and cache[name][0] == active_key:
-            return cache[name][1]
-        base = self.bases[name]
-        inv_base = np.linalg.inv(base)
-        cur_local = (inv_base @ np.r_[self.poses[name][:3, 3], 1.])[:3]
-        x_local = float(np.clip(min(cur_local[0], .24), .20, .26))
-        y_local = float(np.clip(cur_local[1], -.20, .20))
-        for other, command in commands.items():
-            if other == name or command.get('priority_role') == 'yield':
-                continue
-            goal_local = (inv_base @ np.r_[command['goal'][:3, 3], 1.])[:3]
-            if abs(goal_local[0]-x_local) < .35 and abs(goal_local[1]-y_local) < .20:
-                direction = 1. if y_local >= goal_local[1] else -1.
-                y_local = float(np.clip(goal_local[1]+direction*.20, -.25, .25))
-        z_local = float(np.clip(max(cur_local[2], .38), .38, .44))
-        goal = self.wait_goals[name].copy()
-        goal[:3, 3] = (base @ np.r_[x_local, y_local, z_local, 1.])[:3]
-        try:
-            self.models[name].ik(goal, self.states[name][0])
-        except ValueError:
-            goal = self.wait_goals[name]
-        if cache is not None:
-            cache[name] = (active_key, goal)
-        return goal
+        pose = self.poses[name].copy()
+        if getattr(self, 'bases', None) and name in self.bases:
+            base = self.bases[name]
+            cur_local = (np.linalg.inv(base) @ np.r_[pose[:3, 3], 1.])[:3]
+            if cur_local[2] < z_min - .06:
+                cur_local[2] = z_min
+                pose[:3, 3] = (base @ np.r_[cur_local, 1.])[:3]
+        cache[name] = pose
+        return pose
+
+    def _avoid_goal(self, name, commands):
+        """Hold current pose (at safe belt clearance) and let MPPI DynamicObsCost yield locally."""
+        return self._in_place_standby(name, z_min=.42)
 
     def control(self, frame, active, result):
         commands = {}
@@ -706,6 +700,20 @@ class GraspPlanner:
             command = self._target(task, frame.time)
             if task.failure_reason is None:
                 commands[task.robot_id] = command
+        idle_since = getattr(self, '_idle_since', None)
+        if idle_since is None:
+            idle_since = {}
+            self._idle_since = idle_since
+        standby_poses = getattr(self, '_standby_poses', None)
+        if standby_poses is None:
+            standby_poses = {}
+            self._standby_poses = standby_poses
+        for name in commands:
+            idle_since.pop(name, None)
+            standby_poses.pop(name, None)
+        for name in getattr(self, 'models', {}):
+            if name not in commands and name not in idle_since:
+                idle_since[name] = frame.time
         if getattr(self, 'idle_wait_avoidance', getattr(self, 'static_wait_avoidance', False)) and commands:
             active_arms = list(commands)
             neighbors = getattr(self, 'conflict_neighbors', None)
@@ -723,9 +731,21 @@ class GraspPlanner:
                                       rotation_error_rad=rotation, task_id='standby_'+name, object_id=None,
                                       revision=0, width_m=.09, priority_role='yield')
         if self.options.get('return_to_home', False):
+            delay_s = float(self.options.get('return_home_delay_s', 0.))
             for name, model in self.models.items():
                 if name in commands or name not in self.poses:
                     continue
+                elapsed = frame.time - idle_since.get(name, frame.time)
+                if elapsed < delay_s - 1e-6:
+                    # Dwell in place at safe height before returning home so re-assignments avoid redundant base turns
+                    standby = self._in_place_standby(name, z_min=.45)
+                    s_pos, s_rot = errors(self.poses[name], standby)
+                    if s_pos > .03:
+                        commands[name] = dict(goal=standby, phase='standby', position_error_m=s_pos,
+                                              rotation_error_rad=s_rot, task_id='dwell_'+name, object_id=None,
+                                              revision=0, width_m=.09, priority_role='yield')
+                    continue
+                standby_poses.pop(name, None)
                 home_goal = self._symmetric_home(name, model)
                 home_pos_err, home_rot_err = errors(self.poses[name], home_goal)
                 if home_pos_err <= .04 and home_rot_err <= .25:

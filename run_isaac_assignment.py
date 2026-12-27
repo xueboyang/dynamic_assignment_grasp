@@ -237,6 +237,7 @@ def main():
     parser.add_argument('--robot-usd',help='Optional bare UR5 with matching TCP kinematics. The scene mounts its own gripper.')
     parser.add_argument('--warp-cache-dir',type=Path,help='Per-run workspace cache by default; no existing user cache is modified')
     parser.add_argument('--config',type=Path)
+    parser.add_argument('--row-spacing', type=float, help='Same-side robot row spacing in meters; overrides JSON (default 1.2)')
     parser.add_argument('--priority-mode', choices=['dynamic', 'static'], help='Priority mode; overrides JSON (dynamic or static)')
     parser.add_argument('--planning-mode', choices=['sync', 'async'], help='MR-STORM coordination mode; overrides JSON')
     parser.add_argument('--neighbor-pruning', choices=['full', 'batched_full', 'distance', 'gnn'], help='Override MR-STORM neighbor mode')
@@ -262,9 +263,12 @@ def main():
         parser.error(f'Missing bundled UR5 asset: {UR5_ASSET}')
     if args.seconds <= 0 or not math.isfinite(args.seconds) or args.observe_every_steps < 1:
         parser.error('Use positive duration and physics-step observation stride')
-    for count in args.robots:
-        build_layout(count)  # validate presets before starting a costly SDK app
     values = json.loads(args.config.read_text(encoding='utf-8-sig')) if args.config else {}
+    row_spacing = values.pop('row_spacing', None)
+    if args.row_spacing is not None:
+        row_spacing = args.row_spacing
+    for count in args.robots:
+        build_layout(count, row_spacing=row_spacing)  # validate presets before starting a costly SDK app
     for name in ['priority_mode','predictor','update_interval','prediction_horizon','reachability_step','tcp_interval','max_tcp_candidates']:
         if getattr(args,name) is not None:
             values[name] = getattr(args,name)
@@ -308,8 +312,8 @@ def main():
         for count in args.robots:
             if scene is not None:
                 scene.world.stop(); World.clear_instance(); create_new_stage()
-            print(f'BUILDING_LIVE_SCENE robots={count}',flush=True)
-            scene = Scene(asset=args.robot_usd, seed=args.seed, n_robots=count,
+            print(f'BUILDING_LIVE_SCENE robots={count} row_spacing={row_spacing}',flush=True)
+            scene = Scene(asset=args.robot_usd, seed=args.seed, n_robots=count, row_spacing=row_spacing,
                           placement_enabled=(args.planner_options or {}).get('execution_mode') == 'intercept_place')
             summary = run_scene(scene,app,output/f'robots_{count}',args,config)
             row = dict(robots=count,objects=summary['object_count'],belts=summary['metadata']['n_belts'],
