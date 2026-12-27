@@ -10,7 +10,7 @@
   "mr_storm": {
     "planning_mode": "sync",
     "neighbor_pruning": {
-      "mode": "distance"
+      "mode": "full"
     },
     "iterations": 5,
     "particles": 80,
@@ -19,11 +19,11 @@
     "approach_height": 0.045,
     "descent_duration": 0.6,
     "close_duration": 0.2,
-    "grasp_tolerance_m": 0.032,
-    "grasp_tolerance_rad": 0.2,
-    "pregrasp_tolerance_m": 0.03,
-    "pregrasp_tolerance_rad": 0.18,
-    "pregrasp_jaw_lateral_tolerance_m": 0.015,
+    "grasp_tolerance_m": 0.038,
+    "grasp_tolerance_rad": 0.25,
+    "pregrasp_tolerance_m": 0.036,
+    "pregrasp_tolerance_rad": 0.24,
+    "pregrasp_jaw_lateral_tolerance_m": 0.022,
     "profiling": {
       "enabled": true,
       "warmup_steps": 10,

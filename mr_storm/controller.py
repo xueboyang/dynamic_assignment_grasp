@@ -531,6 +531,14 @@ class GraspPlanner:
         flipped[:3, :3] = goal[:3, :3] @ np.diag([-1., -1., 1.])
         return goal if errors(self.poses[name], goal)[1] <= errors(self.poses[name], flipped)[1] else flipped
 
+    @staticmethod
+    def _nearest_q0(az, q0, limit=4.0):
+        """Choose az + 2*k*pi closest to q0 inside [-limit, limit] to avoid +/-pi wraparound reversals."""
+        cands = [az + 2.*np.pi*k for k in (-1, 0, 1) if abs(az + 2.*np.pi*k) <= limit]
+        if not cands:
+            return float(np.clip(az, -limit, limit))
+        return float(min(cands, key=lambda a: abs(a - q0)))
+
     def _analytic_elbow_up_guide(self, name, goal, branch_key=None, force_branch=None):
         """Zero-IK closed-form 5-joint (q0..q4) elbow-up + downward-wrist guide."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'states', {}):
@@ -540,8 +548,9 @@ class GraspPlanner:
         goal_local = (np.linalg.inv(self.bases[name]) @ np.r_[goal[:3, 3], 1.])[:3]
         L1, L2 = .425, .39225
         r_raw = float(np.hypot(goal_local[0], goal_local[1]))
-        az = float(np.arctan2(goal_local[1], goal_local[0]))
-        az_back = float((az + np.pi + np.pi) % (2.*np.pi) - np.pi)
+        az_raw = float(np.arctan2(goal_local[1], goal_local[0]))
+        az = self._nearest_q0(az_raw, q_cur[0])
+        az_back = self._nearest_q0(float((az_raw + np.pi + np.pi) % (2.*np.pi) - np.pi), q_cur[0])
         r = float(np.clip(r_raw, .12, L1 + L2 - .03))
         dz = float((goal_local[2] + .172) - .089159)
         d = float(np.clip(np.hypot(r, dz), .12, L1 + L2 - .02))
@@ -597,8 +606,9 @@ class GraspPlanner:
         az0 = float(np.arctan2(p0[1], p0[0]))
         az1 = float(np.arctan2(p1[1], p1[0]))
         q0 = float(self.states[name][0][0]) if name in getattr(self, 'states', {}) else az0
-        # Always unwind q0 toward az1 inside [-pi, pi] so transit, q_goal, and base_wind_pen agree
-        delta_q0 = az1 - q0
+        # Pick nearest equivalent q0 within [-4.0, 4.0] so rear-belt targets don't trigger a 300-deg reversal
+        target_q0 = self._nearest_q0(az1, q0)
+        delta_q0 = target_q0 - q0
         dxy = p1 - p0
         denom = float(np.dot(dxy, dxy))
         t_near = float(np.clip(-np.dot(p0, dxy) / max(denom, 1e-9), 0., 1.))
@@ -683,8 +693,18 @@ class GraspPlanner:
         if getattr(self, 'bases', None) and name in self.bases:
             base = self.bases[name]
             cur_local = (np.linalg.inv(base) @ np.r_[pose[:3, 3], 1.])[:3]
+            changed = False
             if cur_local[2] < z_min - .06:
                 cur_local[2] = z_min
+                changed = True
+            q_cur = self.states[name][0] if name in getattr(self, 'states', {}) else None
+            r_xy = float(np.hypot(cur_local[0], cur_local[1]))
+            if r_xy > .56 and (q_cur is not None and q_cur[2] < .45 or r_xy > .65):
+                scale = .54 / r_xy
+                cur_local[0] *= scale
+                cur_local[1] *= scale
+                changed = True
+            if changed:
                 pose[:3, 3] = (base @ np.r_[cur_local, 1.])[:3]
         cache[name] = pose
         return pose
