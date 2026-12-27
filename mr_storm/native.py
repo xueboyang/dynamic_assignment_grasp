@@ -105,8 +105,13 @@ class SingularityBoundCost(BoundCost):
         if q.shape[-1] >= 2 and self.q1_limits is not None:
             q1 = q[..., 1]
             q1_lo, q1_hi = self.q1_limits
-            q1_bound_pen = torch.relu(q1_lo - q1).pow(2) + torch.relu(q1 - q1_hi).pow(2)
-            cost = cost + (500. * max(self.singularity_weight, 10.)) * q1_bound_pen
+            q1_viol = torch.relu(q1_lo - q1) + torch.relu(q1 - q1_hi)
+            w_scale = max(self.singularity_weight, 10.)
+            cost = cost + (2000. * w_scale) * q1_viol.pow(2) + (120. * w_scale) * q1_viol
+            if q.shape[-1] >= 3 and q1_lo >= -2.15:
+                # When backward shoulder tilt is restricted, keep elbow in the positive front-elbow-up branch
+                q2_flip_pen = torch.relu(0.15 - q[..., 2]).pow(2)
+                cost = cost + (800. * w_scale) * q2_flip_pen
         if q.shape[-1] >= 3 and self.singularity_weight > 0.:
             q1, q2 = q[..., 1], q[..., 2]
             z_elbow_rel = -0.425 * torch.sin(q1)

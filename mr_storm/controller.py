@@ -385,7 +385,8 @@ class GraspPlanner:
             # Hold above the selected interception pose until the scheduled
             # descent interval begins.
             phase = 'intercept'
-            goal = self._transit_waypoint(task.robot_id, pregrasp, avoid_base=False) if descent_start-now > .35 else pregrasp
+            avoid_base = bool(self.options.get('shoulder_lift_limits'))
+            goal = self._transit_waypoint(task.robot_id, pregrasp, avoid_base=avoid_base) if descent_start-now > .35 else pregrasp
         elif now+1e-6 < close_start:
             if not getattr(task, 'descent_started', False):
                 pre_pos_tol = self.options.get('pregrasp_tolerance_m', self.options['grasp_tolerance_m'])
