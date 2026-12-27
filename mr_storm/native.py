@@ -63,18 +63,26 @@ class DeadlinePoseCost(PoseCost):
         super().__init__(config)
         self.time_weights = DescentTimeWeights(self.tensor_args, traj_dt, descent_duration,
                                               urgency_gain, deadline_gain)
+        self._pose_scale = 1.0
+
+    def set_pose_scale(self, scale=1.0):
+        self._pose_scale = float(scale)
 
     def set_remaining_time(self, remaining_s, clearance_m=0., clearance_weight=0.):
         return self.time_weights.set_remaining_time(remaining_s, clearance_m, clearance_weight)
 
     def forward(self, ee_pos_batch, ee_rot_batch, goal, link_name=None):
         cost = super().forward(ee_pos_batch, ee_rot_batch, goal, link_name)
-        return self.time_weights.apply(cost, ee_pos_batch[..., 2], goal.goal_pose.position[..., 2].reshape(-1, 1))
+        cost = self.time_weights.apply(cost, ee_pos_batch[..., 2], goal.goal_pose.position[..., 2].reshape(-1, 1))
+        return cost * self._pose_scale if self._pose_scale != 1.0 else cost
 
     def forward_out_distance(self, ee_pos_batch, ee_rot_batch, goal, link_name=None):
         cost, rotation, position = super().forward_out_distance(
             ee_pos_batch, ee_rot_batch, goal, link_name)
-        return self.time_weights.apply(cost, ee_pos_batch[..., 2], goal.goal_pose.position[..., 2].reshape(-1, 1)), rotation, position
+        cost = self.time_weights.apply(cost, ee_pos_batch[..., 2], goal.goal_pose.position[..., 2].reshape(-1, 1))
+        if self._pose_scale != 1.0:
+            cost = cost * self._pose_scale
+        return cost, rotation, position
 
 
 class SingularityBoundCost(BoundCost):
@@ -156,6 +164,7 @@ class NativeFleet:
         self.static_avoidance = bool(options.get('static_priority_order') and options.get('static_wait_avoidance', True))
         self.idle_avoidance = bool(options.get('idle_wait_avoidance', False))
         self.static_priority_ratio = options.get('static_priority_collision_ratio', 3.)
+        self.avoid_pose_scale = float(options.get('avoid_pose_scale', 0.15))
         self.intercept_clearance_m = options.get('approach_height', 0.)
         self.intercept_clearance_weight = options.get('intercept_clearance_weight', 0.)
         self.priority_errors = None
@@ -362,6 +371,7 @@ class NativeFleet:
         goal = Pose.from_list(pose_list(target['goal']), planner.solver.tensor_args)
         deadline_metadata = {}
         if name in self.deadline_costs:
+            self.deadline_costs[name].set_pose_scale(self.avoid_pose_scale if target['phase'] == 'avoid' else 1.0)
             if target['phase'] == 'intercept':
                 remaining = (target.get('pregrasp_time_remaining_s', target.get('grasp_time_remaining_s'))
                              if self.intercept_clearance_weight > 0. else None)

@@ -36,8 +36,8 @@ def build_placement_zones(robots, row_spacing=1.2):
     x_off = .20 if compact else .18
     x_size = .18 if compact else .22
     y_off = min(.38, float(row_spacing) * .355) if compact else .38
-    y_size = .20 if compact else .32
-    slot_step = .065 if compact else .09
+    y_size = .22 if compact else .32
+    slot_step = .070 if compact else .09
     zones = {}
     for name, base in robots.items():
         base = np.asarray(base)

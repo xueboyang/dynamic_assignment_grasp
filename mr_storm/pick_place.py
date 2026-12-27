@@ -32,7 +32,7 @@ def release_goal(model, zone, objects, object_id, reference_rotation=None):
     """Select an unoccupied receiving slot with orientation closest to the grasp pose."""
     rotations = _placement_rotations(model.home[:3, :3], reference_rotation)
     for slot in zone['slots']:
-        if any(key != object_id and np.linalg.norm(pose.position[:2]-slot[:2]) < .075
+        if any(key != object_id and np.linalg.norm(pose.position[:2]-slot[:2]) < .060
                and pose.position[2] < zone['surface_z_m']+.15 for key, pose in objects.items()):
             continue
         for rot in rotations:
