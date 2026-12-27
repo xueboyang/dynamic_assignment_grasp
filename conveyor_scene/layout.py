@@ -33,17 +33,18 @@ class SceneLayout:
 def build_placement_zones(robots, row_spacing=1.2):
     """A passive receiving platform on the robot side of the conveyor."""
     compact = row_spacing is not None and float(row_spacing) < 1.12
-    x_off = .28 if compact else .18
+    x_off = .18
+    x_size = .20 if compact else .22
     y_off = min(.38, float(row_spacing) * .30) if compact else .38
-    y_size = .26 if compact else .32
-    slot_step = .08 if compact else .09
+    y_size = .24 if compact else .32
+    slot_step = .075 if compact else .09
     zones = {}
     for name, base in robots.items():
         base = np.asarray(base)
         center = (base @ np.array([x_off, y_off, .05, 1.]))[:3]
         slots = [(base @ np.array([x_off, y_off+offset, .17, 1.]))[:3].tolist()
                  for offset in (0., -slot_step, slot_step)]
-        zones[name] = dict(center=center.tolist(), size=[.22, y_size, .10],
+        zones[name] = dict(center=center.tolist(), size=[x_size, y_size, .10],
                            slots=slots, surface_z_m=float(center[2]+.05))
     return zones
 

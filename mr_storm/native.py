@@ -102,6 +102,9 @@ class SingularityBoundCost(BoundCost):
         if q.shape[-1] >= 1 and self.singularity_weight > 0.:
             base_wind_pen = torch.relu(torch.abs(q[..., 0]) - 3.25).pow(2)
             cost = cost + (15. * self.singularity_weight) * base_wind_pen
+        if q.shape[-1] >= 6 and self.singularity_weight > 0.:
+            wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 4.5).pow(2)
+            cost = cost + (15. * self.singularity_weight) * wrist3_wind_pen
         if q.shape[-1] >= 2 and self.q1_limits is not None:
             q1 = q[..., 1]
             q1_lo, q1_hi = self.q1_limits

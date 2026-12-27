@@ -633,17 +633,24 @@ class GraspPlanner:
         pose[:3, 3] = (base @ esc_local)[:3]
         return pose
 
-    def _nudge_escape(self, name, width):
-        """Damped joint-space unfold toward nearest clean elbow-up posture when stuck inside a collision sphere."""
+    def _nudge_escape(self, name, width, failures=None, streak=0):
+        """Damped joint-space recovery pulling all 6 joints strictly inside bounds and upright."""
         q = np.array(self.states[name][0], dtype=float)
         target = q.copy()
-        if q[2] < -.2:
+        # Always pull base (q0) and wrist_3 (q5) strictly inside [-3.0, 3.0] so joint_bounds cannot deadlock
+        target[0] = float(np.clip(q[0], -3.0, 3.0))
+        target[5] = float(np.clip(q[5], -3.0, 3.0))
+        if failures and 'environment_collision' in failures and streak >= 25:
+            target[0] = 0.
+        q1_limits = self.options.get('shoulder_lift_limits')
+        allow_neg_elbow = q1_limits is None or float(q1_limits[0]) < -2.15
+        if allow_neg_elbow and q[2] < -.2:
             target[1:5] = np.array([-1.57, -1.55, -1.57, 1.57])
         else:
             target[1:5] = np.array([-1.57, 1.55, -1.57, -1.57])
-        step = np.clip(target - q, -.04, .04)
+        step = np.clip(target - q, -.045, .045)
         q_next = q + step
-        dq_next = step / max(self.observation_dt, 1e-3)
+        dq_next = np.clip(step / max(self.observation_dt, 1e-3), -1.35, 1.35)
         self.states[name] = (q_next, dq_next)
         self.applied_widths[name] = width
         if self.scene is not None:
@@ -813,7 +820,7 @@ class GraspPlanner:
                 if streaks is not None:
                     streaks[name] += 1
                 if streaks is not None and streaks[name] >= 10:
-                    self._nudge_escape(name, width)
+                    self._nudge_escape(name, width, failures=action['constraint_failures'], streak=streaks[name])
                 else:
                     self._hold(name, width)
                 self.moving.discard(name)
