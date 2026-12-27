@@ -100,7 +100,7 @@ class SingularityBoundCost(BoundCost):
         cost = super().forward(state_batch, retract_state, batch_retract_state_idx)
         q = state_batch.position
         if q.shape[-1] >= 1 and self.singularity_weight > 0.:
-            base_wind_pen = torch.relu(torch.abs(q[..., 0]) - float(np.pi)).pow(2)
+            base_wind_pen = torch.relu(torch.abs(q[..., 0]) - 3.25).pow(2)
             cost = cost + (15. * self.singularity_weight) * base_wind_pen
         if q.shape[-1] >= 2 and self.q1_limits is not None:
             q1 = q[..., 1]

@@ -417,13 +417,13 @@ class GraspPlanner:
         q_goal = None
         q_guide_weight = 0.
         guide_w = float(self.options.get('joint_guide_weight', 6.))
-        if guide_w > 0. and position > .08:
-            if phase == 'intercept' and descent_start-now > .30:
+        if guide_w > 0.:
+            if phase == 'intercept' and position > .08 and descent_start-now > .30:
                 q_goal = self._analytic_elbow_up_guide(
                     task.robot_id, pregrasp, branch_key=(task.task_id, 'intercept'))
                 if q_goal is not None:
                     q_guide_weight = guide_w
-            elif phase == 'transfer' and task.grasp_confirmed:
+            elif phase == 'transfer' and task.grasp_confirmed and (position > .08 or rotation > .35):
                 state = self.placement_states.get(task.task_id)
                 if state is not None and state.pre_place_goal is not None and not state.pre_place_reached:
                     # Always approach the close-in placement platform in clean front elbow-up posture
@@ -583,33 +583,35 @@ class GraspPlanner:
         return np.array([chosen3[0], chosen3[1], chosen3[2], q3, q4], dtype=float)
 
     def _transit_waypoint(self, name, goal, *, r_min=.44, r_max=.50, z_min=.50, avoid_base=True):
-        """Route around shoulder dead-zone on cross-base transfers and lift above conveyor when low."""
+        """Route around shoulder dead-zone in the q0-unwinding direction and lift above conveyor when low."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in self.poses:
             return goal
         cur_world = self.poses[name][:3, 3]
         goal_world = goal[:3, 3]
-        if float(np.linalg.norm(goal_world[:2] - cur_world[:2])) < .40:
-            return goal
         base = self.bases[name]
         inv_base = np.linalg.inv(base)
         cur_local = (inv_base @ np.r_[cur_world, 1.])[:3]
         goal_local = (inv_base @ np.r_[goal_world, 1.])[:3]
         p0, p1 = cur_local[:2], goal_local[:2]
+        az0 = float(np.arctan2(p0[1], p0[0]))
+        az1 = float(np.arctan2(p1[1], p1[0]))
+        q0 = float(self.states[name][0][0]) if name in getattr(self, 'states', {}) else az0
+        # Always unwind q0 toward az1 inside [-pi, pi] so transit, q_goal, and base_wind_pen agree
+        delta_q0 = az1 - q0
         dxy = p1 - p0
         denom = float(np.dot(dxy, dxy))
         t_near = float(np.clip(-np.dot(p0, dxy) / max(denom, 1e-9), 0., 1.))
         seg_min_r = float(np.linalg.norm(p0 + t_near * dxy))
-        az0 = float(np.arctan2(p0[1], p0[0]))
-        az1 = float(np.arctan2(p1[1], p1[0]))
-        delta_az = float((az1 - az0 + np.pi) % (2.*np.pi) - np.pi)
-        if avoid_base and seg_min_r < .32 and abs(delta_az) > 1.25:
-            step_az = float(np.clip(delta_az, -1.1, 1.1))
+        if avoid_base and ((seg_min_r < .32 and abs(delta_q0) > 1.25) or abs(delta_q0) > 2.2):
+            step_az = float(np.clip(delta_q0, -1.1, 1.1))
             az_mid = az0 + step_az
             r_mid = .46
             mid_local = np.array([float(np.cos(az_mid))*r_mid, float(np.sin(az_mid))*r_mid, z_min, 1.])
             waypoint = self._closest_z_symmetric(name, goal)
             waypoint[:3, 3] = (base @ mid_local)[:3]
             return waypoint
+        if float(np.linalg.norm(goal_world[:2] - cur_world[:2])) < .40:
+            return goal
         if cur_local[2] >= z_min - .08:
             return goal
         r_cur = float(np.clip(np.linalg.norm(p0), r_min, r_max))
