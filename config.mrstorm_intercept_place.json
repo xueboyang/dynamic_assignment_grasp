@@ -39,7 +39,7 @@
     "null_space_weight": 0.25,
     "primitive_collision_activation_distance": 0.004,
     "wta_trust": 1.0,
-    "safety_margin": 0.08,
+    "safety_margin": 0.11,
     "descent_deadline": {
       "urgency_gain": 2.0,
       "deadline_gain": 4.0
@@ -55,7 +55,7 @@
     "static_wait_avoidance": true,
     "idle_wait_avoidance": true,
     "static_priority_collision_ratio": 6.0,
-    "avoid_pose_scale": 0.15,
+    "avoid_pose_scale": 0.08,
     "intercept_clearance_weight": 0.0
   },
   "row_spacing": 0.90,

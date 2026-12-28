@@ -19,13 +19,19 @@ class OnlineARConfig:
     translation_rate_scale: float = .1
     rotation_rate_scale: float = .3
     rls_update_interval: Optional[float] = None  # None preserves updating on every observation
+    max_covariance_factor: Optional[float] = 1.0  # Caps max eigenvalue of P at factor * prior_covariance
+    huber_delta: Optional[float] = .35  # Normalized innovation threshold for Huber-weighted RLS
+    spectral_radius_cap: float = .92  # Strict Schur stability radius cap |r| <= spectral_radius_cap
 
     def __post_init__(self):
         if self.order not in (2, 4):
             raise ValueError('AR order must be 2 or 4')
+        optional_positive = ('forgetting_time', 'rls_update_interval', 'max_covariance_factor', 'huber_delta')
         if any(not np.isfinite(v) or v <= 0 for k, v in vars(self).items()
-               if k != 'order' and not (k in ('forgetting_time', 'rls_update_interval') and v is None)):
+               if k != 'order' and not (k in optional_positive and v is None)):
             raise ValueError('AR configuration must be positive and finite')
+        if self.spectral_radius_cap > 1.:
+            raise ValueError('spectral_radius_cap must be in (0, 1]')
 
 
 class RLSUpdateClock:
@@ -188,7 +194,8 @@ class OnlineARPosePredictor:
 
     def _initialize_parameters(self):
         self._theta = np.zeros((6, self.config.order+1))
-        self._theta[:, 0] = 1.  # CV prior, no known period/frequency
+        if self.config.spectral_radius_cap >= 1.:
+            self._theta[:, 0] = 1.  # Legacy unit-root CV prior
         self._covariance = np.repeat((np.eye(self.config.order+1)*self.config.prior_covariance)[None], 6, axis=0)
 
     def reset_parameters(self):
@@ -229,27 +236,48 @@ class OnlineARPosePredictor:
         scales = np.r_[np.full(3, self.config.translation_rate_scale),
                        np.full(3, self.config.rotation_rate_scale)]
         forgetting = 1. if self.config.forgetting_time is None else np.exp(-elapsed/self.config.forgetting_time)
+        max_cov = (None if self.config.max_covariance_factor is None
+                   else self.config.prior_covariance*self.config.max_covariance_factor)
+        huber_delta = self.config.huber_delta
         for axis in range(6):
             feature = np.r_[rates[1:, axis]/scales[axis], 1.]
             target = rates[0, axis]/scales[axis]
             covariance = self._covariance[axis]
-            gain = covariance@feature/(forgetting+feature@covariance@feature)
-            self._theta[axis] += gain*(target-feature@self._theta[axis])
+            innovation = target-feature@self._theta[axis]
+            weight = (1. if (huber_delta is None or abs(innovation) <= huber_delta)
+                      else huber_delta/abs(innovation))
+            gain = covariance@feature/(forgetting/weight+feature@covariance@feature)
+            self._theta[axis] += gain*innovation
             covariance = (covariance-np.outer(gain, feature)@covariance)/forgetting
-            self._covariance[axis] = .5*(covariance+covariance.T)
+            covariance = .5*(covariance+covariance.T)
+            if max_cov is not None:
+                eigvals, eigvecs = np.linalg.eigh(covariance)
+                if np.max(eigvals) > max_cov:
+                    eigvals = np.minimum(eigvals, max_cov)
+                    covariance = (eigvecs*eigvals)@eigvecs.T
+                    covariance = .5*(covariance+covariance.T)
+            self._covariance[axis] = covariance
         self.parameter_updates += 1
 
     def snapshot(self, horizon=1.):
         if not self.parameter_updates:
             raise ValueError('Insufficient real observations for AR')
         coefficients = self._theta.copy()
+        rho_cap = self.config.spectral_radius_cap
         stabilized = 0
         for axis in range(6):
             roots = np.roots(np.r_[1., -coefficients[axis, :-1]])
-            outside = np.abs(roots) > 1.+1e-10
+            orig_abs = np.abs(roots)
+            outside = orig_abs > rho_cap+1e-10
             if np.any(outside):
-                roots[outside] /= np.abs(roots[outside])
-                coefficients[axis, :-1] = -np.poly(roots).real[1:]
+                old_sum = float(np.sum(coefficients[axis, :-1]))
+                roots[outside] = roots[outside]/orig_abs[outside]*rho_cap
+                new_ar = -np.poly(roots).real[1:]
+                # Preserve exact steady-state velocity when shrinking a stable/CV root inside rho_cap.
+                if old_sum < 1.-1e-6 and float(np.max(orig_abs)) <= 1.+1e-6:
+                    u_bar = coefficients[axis, -1]/(1.-old_sum)
+                    coefficients[axis, -1] = u_bar*(1.-float(np.sum(new_ar)))
+                coefficients[axis, :-1] = new_ar
                 stabilized += 1
         last = self.samples[-1]
         return ARPrediction(last.time, horizon, tuple(last.position), tuple(last.quaternion),
