@@ -52,8 +52,8 @@ def _import_urdf_to_usd(urdf_path, dest_usd=None):
         import_config.default_drive_type = drive_type
     elif hasattr(import_config, 'set_default_drive_type'):
         import_config.set_default_drive_type(1)
-    import_config.default_drive_strength = 1.0e4
-    import_config.default_position_drive_damping = 1.0e3
+    import_config.default_drive_strength = 800.0
+    import_config.default_position_drive_damping = 80.0
     status, imported = omni.kit.commands.execute(
         'URDFParseAndImportFile',
         urdf_path=urdf_path.as_posix(),
@@ -179,6 +179,14 @@ class ArmUnit:
         if any(n not in joints for n in self.arm_names):
             raise RuntimeError(f'{self.robot_model.upper()} joint names missing; available: {list(joints)}')
         self.joints = [UsdPhysics.RevoluteJoint(joints[n]) for n in self.arm_names]
+        if self.robot_model == 'er7':
+            for idx, joint in enumerate(self.joints):
+                stiffness, damping, max_force = (1200.0, 120.0, 400.0) if idx < 3 else (400.0, 40.0, 150.0)
+                drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), 'angular')
+                drive.CreateTypeAttr('force')
+                drive.CreateStiffnessAttr(stiffness)
+                drive.CreateDampingAttr(damping)
+                drive.CreateMaxForceAttr(max_force)
         wrist = stage.GetPrimAtPath(self.joints[-1].GetBody1Rel().GetTargets()[0])
         self.wrist_prim = wrist
         if self.has_fingers:
@@ -196,14 +204,16 @@ class ArmUnit:
                 self.tool_frame = wrist
                 tool_world = world_matrix(self.tool_frame)
                 self.tcp_offset = transform(np.eye(3), [0, 0, 0.09])
-            palm = rigid_box(stage, prim_path+'/gripper_palm', tool_world,
+            palm_z = 0.022 if self.robot_model == 'er7' else 0.0
+            palm_world = tool_world @ transform(np.eye(3), [0.0, 0.0, palm_z])
+            palm = rigid_box(stage, prim_path+'/gripper_palm', palm_world,
                              (0.13, 0.04, 0.03), mass=0.18)
             attach_joint(stage, prim_path+'/gripper_mount', UsdPhysics.FixedJoint,
-                         wrist, palm, np.linalg.inv(world_matrix(wrist)) @ tool_world)
+                         wrist, palm, np.linalg.inv(world_matrix(wrist)) @ palm_world)
             # Two independently driven prismatic fingers form the same articulation.
             for name, x, lower, upper in [('left', -0.051, 0., 0.045), ('right', 0.051, -0.045, 0.)]:
-                local = transform(np.eye(3), [x, 0, 0.08])
-                finger = rigid_box(stage, prim_path+'/'+name+'_finger', tool_world @ local,
+                local = transform(np.eye(3), [x, 0, 0.08 - palm_z])
+                finger = rigid_box(stage, prim_path+'/'+name+'_finger', palm_world @ local,
                                    (0.012, 0.035, 0.06), mass=0.05, color=(0.1, 0.2, 0.8))
                 joint = attach_joint(stage, prim_path+'/'+name+'_finger_joint',
                                      UsdPhysics.PrismaticJoint, palm, finger, local)
