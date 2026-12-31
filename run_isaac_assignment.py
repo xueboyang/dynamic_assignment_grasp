@@ -71,10 +71,12 @@ def run_scene(scene, app, output, args, config):
         for name,arm in scene.arms.items()}
     planner = None
     if args.planner_options is not None:
-        from mr_storm import GraspPlanner
-        planner = GraspPlanner(workspace_data['robots'], scene.layout.describe(), config,
-                               args.planner_options, initial_joint_states, sampler.sample_hz,
-                               len(scene.objects), scene=scene)
+        from mr_storm import create_grasp_planner
+        planner = create_grasp_planner(
+            getattr(scene, 'robot_model', 'ur5'),
+            workspace_data['robots'], scene.layout.describe(), config,
+            args.planner_options, initial_joint_states, sampler.sample_hz,
+            len(scene.objects), scene=scene)
     video = None
     try:
         coordinator = AssignmentCoordinator(workspace_data['robots'], list(scene.objects),

@@ -142,8 +142,12 @@ class SingularityBoundCost(BoundCost):
                 wrist_sing_pen = torch.relu(0.35 - torch.abs(torch.sin(q[..., 4]))).pow(2)
                 cost = cost + (80. * self.singularity_weight) * wrist_sing_pen
         else:
+            if q.shape[-1] >= 4 and self.singularity_weight > 0.:
+                # Keep ER7 joint_4 away from +/-pi wraparound and hard limits (+/-3.316)
+                j4_wind_pen = torch.relu(torch.abs(q[..., 3]) - 2.2).pow(2)
+                cost = cost + (25. * self.singularity_weight) * j4_wind_pen
             if q.shape[-1] >= 6 and self.singularity_weight > 0.:
-                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 4.5).pow(2)
+                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 4.0).pow(2)
                 cost = cost + (15. * self.singularity_weight) * wrist3_wind_pen
             if q.shape[-1] >= 5 and self.singularity_weight > 0.:
                 # Gentle spherical-wrist guard for ER7 (joint_4 and joint_6 align when joint_5 -> 0)
@@ -152,7 +156,8 @@ class SingularityBoundCost(BoundCost):
         if self.q_goal is not None and self.q_guide_weight > 0.:
             target = torch.as_tensor(self.q_goal, device=q.device, dtype=q.dtype)
             if self._guide_vec is None or self._guide_vec.device != q.device or self._guide_vec.dtype != q.dtype:
-                self._guide_vec = torch.tensor([1.5, 1.5, 1.2, 1.0, 1.0, .5], device=q.device, dtype=q.dtype)
+                vec = [1.5, 1.5, 1.2, 1.0, 1.0, .5] if self.robot_model == 'ur5' else [1.6, 1.5, 1.4, 1.3, 1.2, 0.8]
+                self._guide_vec = torch.tensor(vec, device=q.device, dtype=q.dtype)
             n = min(q.shape[-1], target.shape[-1], self._guide_vec.shape[-1])
             diff = q[..., :n] - target[:n]
             cost = cost + self.q_guide_weight * (diff.pow(2) * self._guide_vec[:n]).sum(dim=-1)

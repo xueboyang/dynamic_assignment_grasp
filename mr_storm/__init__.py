@@ -13,5 +13,14 @@ for name, location in [('projects_root', ROOT), ('curobo', CUROBO_SRC)]:
         sys.path.insert(0, str(location))
 
 from .controller import GraspPlanner
+from .er7_controller import ER7GraspPlanner
 
-__all__ = ['GraspPlanner']
+
+def create_grasp_planner(robot_model, *args, **kwargs):
+    """Instantiate the controller matching robot_model ('ur5' or 'er7')."""
+    if str(robot_model).strip().lower() == 'er7':
+        return ER7GraspPlanner(*args, **kwargs)
+    return GraspPlanner(*args, **kwargs)
+
+
+__all__ = ['GraspPlanner', 'ER7GraspPlanner', 'create_grasp_planner']
