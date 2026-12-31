@@ -25,9 +25,10 @@ _ER7_L_FORE = float(np.hypot(_ER7_D_OFF, _ER7_D4))
 _ER7_PHI_FORE = float(np.arctan2(_ER7_D_OFF, _ER7_D4))
 _ER7_TCP_Z = 0.17  # 0.08 m (link_6 -> flange) + 0.09 m (flange -> parallel-jaw TCP)
 
-_ER7_LOWER = np.array([-2.96706, -1.39626, -3.31613, -3.31613, -2.09440, -6.28319], dtype=float)
-_ER7_UPPER = np.array([ 2.96706,  2.35619,  1.13446,  3.31613,  2.09440,  6.28319], dtype=float)
-_ER7_BRANCH_WEIGHTS = np.array([1.8, 1.5, 1.2, 1.0, 0.9, 0.35], dtype=float)
+# Tightened single-branch planning limits matching er7.urdf (eliminates q5<0 wrist flip & q4/q6 spinning)
+_ER7_LOWER = np.array([-2.55, -1.20, -2.15, -1.30, 0.17, -2.50], dtype=float)
+_ER7_UPPER = np.array([ 2.55,  2.10,  1.05,  1.30, 1.98,  2.50], dtype=float)
+_ER7_BRANCH_WEIGHTS = np.array([1.8, 1.5, 1.2, 1.4, 1.0, 0.45], dtype=float)
 
 
 def er7_analytic_ik(goal_local, q_cur, lower=None, upper=None, prefer_front=True):
@@ -162,9 +163,10 @@ class ER7GraspPlanner(GraspPlanner):
             flipped[:3, :3] = goal_world[:3, :3] @ np.diag([-1.0, -1.0, 1.0])
             candidates.append(flipped)
         best_q, best_goal, best_cost = None, goal_world, float('inf')
+        lo = np.maximum(np.asarray(model.limits.lower, dtype=float), _ER7_LOWER)
+        hi = np.minimum(np.asarray(model.limits.upper, dtype=float), _ER7_UPPER)
         for cand in candidates:
-            q_sol = er7_analytic_ik(inv_base @ cand, q_cur,
-                                    lower=model.limits.lower, upper=model.limits.upper)
+            q_sol = er7_analytic_ik(inv_base @ cand, q_cur, lower=lo, upper=hi)
             if q_sol is None:
                 continue
             cost = float(np.sum(_ER7_BRANCH_WEIGHTS * (q_sol - q_cur) ** 2)) + 0.25 * float(q_sol[3] ** 2)
