@@ -98,8 +98,9 @@ class GraspPlanner:
             raise ValueError('MR-STORM multi-arm mode requires at least two UR5 arms')
         self.models = {}
         self.states = {}
+        self.robot_model = str(options.get('robot_model', 'ur5')).lower()
         priority_order = config.resolve_static_priority_order(workspaces)
-        self.options = dict(options, planning_mode=options.get('planning_mode', 'sync'),
+        self.options = dict(options, robot_model=self.robot_model, planning_mode=options.get('planning_mode', 'sync'),
                             static_priority_order=list(priority_order))
         self.requires_placement = options.get('execution_mode') == 'intercept_place'
         self.placement_states = {}
@@ -150,8 +151,12 @@ class GraspPlanner:
                     travel = float(np.max(np.abs(q-model.q_ref)/model.limits.velocity))
                     ready.append((travel, goal))
                 if not ready:
-                    raise ValueError(f'{name}: no upright perpendicular wait orientation has IK')
-                self.wait_goals[name] = min(ready, key=lambda item: item[0])[1]
+                    if self.robot_model != 'ur5':
+                        self.wait_goals[name] = model.home.copy()
+                    else:
+                        raise ValueError(f'{name}: no upright perpendicular wait orientation has IK')
+                else:
+                    self.wait_goals[name] = min(ready, key=lambda item: item[0])[1]
             initial = (initial_states or {}).get(name, {})
             self.states[name] = (np.array(initial.get('q', model.q_ref), float),
                                  np.array(initial.get('dq', np.zeros(6)), float))
@@ -385,7 +390,7 @@ class GraspPlanner:
             # Hold above the selected interception pose until the scheduled
             # descent interval begins.
             phase = 'intercept'
-            avoid_base = bool(self.options.get('shoulder_lift_limits'))
+            avoid_base = bool(self.options.get('shoulder_lift_limits')) and self.robot_model == 'ur5'
             goal = self._transit_waypoint(task.robot_id, pregrasp, avoid_base=avoid_base) if descent_start-now > .35 else pregrasp
         elif now+1e-6 < close_start:
             if not getattr(task, 'descent_started', False):
@@ -540,7 +545,9 @@ class GraspPlanner:
         return float(min(cands, key=lambda a: abs(a - q0)))
 
     def _analytic_elbow_up_guide(self, name, goal, branch_key=None, force_branch=None):
-        """Zero-IK closed-form 5-joint (q0..q4) elbow-up + downward-wrist guide."""
+        """Zero-IK closed-form 5-joint (q0..q4) elbow-up + downward-wrist guide (UR5 only)."""
+        if getattr(self, 'robot_model', 'ur5') != 'ur5':
+            return None
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'states', {}):
             return None
         q_full = np.asarray(self.states[name][0], dtype=float)
@@ -646,18 +653,26 @@ class GraspPlanner:
     def _nudge_escape(self, name, width, failures=None, streak=0):
         """Damped joint-space recovery pulling all 6 joints strictly inside bounds and upright."""
         q = np.array(self.states[name][0], dtype=float)
-        target = q.copy()
-        # Always pull base (q0) and wrist_3 (q5) strictly inside [-3.0, 3.0] so joint_bounds cannot deadlock
-        target[0] = float(np.clip(q[0], -3.0, 3.0))
-        target[5] = float(np.clip(q[5], -3.0, 3.0))
-        if failures and 'environment_collision' in failures and streak >= 25:
-            target[0] = 0.
-        q1_limits = self.options.get('shoulder_lift_limits')
-        allow_neg_elbow = q1_limits is None or float(q1_limits[0]) < -2.15
-        if allow_neg_elbow and q[2] < -.2:
-            target[1:5] = np.array([-1.57, -1.55, -1.57, 1.57])
+        if getattr(self, 'robot_model', 'ur5') != 'ur5':
+            model = self.models[name]
+            lo = np.asarray(model.limits.lower, dtype=float) + 0.05
+            hi = np.asarray(model.limits.upper, dtype=float) - 0.05
+            target = np.clip(np.asarray(model.q_ref, dtype=float), lo, hi)
+            if not (failures and 'environment_collision' in failures and streak >= 25):
+                target[0] = float(np.clip(q[0], lo[0], hi[0]))
         else:
-            target[1:5] = np.array([-1.57, 1.55, -1.57, -1.57])
+            target = q.copy()
+            # Always pull base (q0) and wrist_3 (q5) strictly inside [-3.0, 3.0] so joint_bounds cannot deadlock
+            target[0] = float(np.clip(q[0], -3.0, 3.0))
+            target[5] = float(np.clip(q[5], -3.0, 3.0))
+            if failures and 'environment_collision' in failures and streak >= 25:
+                target[0] = 0.
+            q1_limits = self.options.get('shoulder_lift_limits')
+            allow_neg_elbow = q1_limits is None or float(q1_limits[0]) < -2.15
+            if allow_neg_elbow and q[2] < -.2:
+                target[1:5] = np.array([-1.57, -1.55, -1.57, 1.57])
+            else:
+                target[1:5] = np.array([-1.57, 1.55, -1.57, -1.57])
         step = np.clip(target - q, -.045, .045)
         q_next = q + step
         dq_next = np.clip(step / max(self.observation_dt, 1e-3), -1.35, 1.35)
@@ -699,7 +714,7 @@ class GraspPlanner:
                 changed = True
             q_cur = self.states[name][0] if name in getattr(self, 'states', {}) else None
             r_xy = float(np.hypot(cur_local[0], cur_local[1]))
-            if r_xy > .56 and (q_cur is not None and q_cur[2] < .45 or r_xy > .65):
+            if r_xy > .56 and ((self.robot_model == 'ur5' and q_cur is not None and q_cur[2] < .45) or r_xy > .65):
                 scale = .54 / r_xy
                 cur_local[0] *= scale
                 cur_local[1] *= scale

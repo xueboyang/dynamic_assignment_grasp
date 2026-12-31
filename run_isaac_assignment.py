@@ -26,7 +26,8 @@ def reset_for_live_observations(scene):
         arm.initialize(float(original.velocity[0]),float(original.acceleration[0]),float(original.jerk[0]))
         arm.limits = original
         arm.robot.set_joint_velocities(np.zeros(6),joint_indices=arm.arm_ids)
-        arm.robot.set_joint_positions(np.zeros(2),joint_indices=arm.finger_ids)
+        if len(arm.finger_ids):
+            arm.robot.set_joint_positions(np.zeros(len(arm.finger_ids)),joint_indices=arm.finger_ids)
         arm.set_width(.09)
     for name,position in zip(scene.objects,scene.initial_object_positions):
         obj = scene.objects[name]
@@ -83,6 +84,7 @@ def run_scene(scene, app, output, args, config):
             video = SimulationVideo(scene.layout, output/'simulation.mp4', args.video_fps)
         scene.save(output/'scene_initial.usda')
         metadata = dict(source='LIVE Isaac Sim PhysX observations, not CSV replay',
+            robot_model=getattr(scene, 'robot_model', 'ur5'),
             robot_names=list(scene.arms),object_names=list(scene.objects),sample_hz=sampler.sample_hz,
             n_robots=scene.n_robots,n_belts=scene.n_belts,n_objects=len(scene.objects),seed=scene.seed,
             physics_dt=physics_dt,observe_every_physics_steps=args.observe_every_steps,
@@ -212,6 +214,14 @@ def run_scene(scene, app, output, args, config):
                 write_json(output/'live_scene_config.json', metadata)
             summary.update(scope='Closed-loop MR-STORM in PhysX with measured task execution',
                            physical_robot_task_execution=executed, test_mode='LIVE_PHYSICS_MR_STORM')
+        if not args.no_assignment_plots and (output/'joint_trajectories.jsonl').is_file():
+            try:
+                from assignment_pipeline.assignment_plots import export_assignment_sequence_plots
+                summary['assignment_sequence_plots'] = export_assignment_sequence_plots(
+                    output, change_mode=args.assignment_plot_mode
+                )
+            except Exception as exc:
+                summary['assignment_sequence_plots'] = {'error': str(exc)}
         write_json(output/'summary.json',summary)
         return summary
 
@@ -234,7 +244,9 @@ def main():
     parser.add_argument('--headless',action='store_true')
     parser.add_argument('--record-video', action='store_true', help='Save RGB frames and, when the encoder is available, an MP4 with each result.')
     parser.add_argument('--video-fps', type=int, default=30, help='Video frames per simulated second, a divisor of 120.')
-    parser.add_argument('--robot-usd',help='Optional bare UR5 with matching TCP kinematics. The scene mounts its own gripper.')
+    parser.add_argument('--robot_model', '--robot-model', dest='robot_model', choices=['ur5', 'UR5', 'er7', 'ER7'], default='ur5',
+                        help='Robot model branch: ur5 (default, parallel-jaw gripper) or ER7 (Estun iER7-910-MI with suction tool0803).')
+    parser.add_argument('--robot-usd',help='Optional custom robot USD asset path overriding the bundled model asset.')
     parser.add_argument('--warp-cache-dir',type=Path,help='Per-run workspace cache by default; no existing user cache is modified')
     parser.add_argument('--config',type=Path)
     parser.add_argument('--row-spacing', type=float, help='Same-side robot row spacing in meters; overrides JSON (default 1.2)')
@@ -250,6 +262,10 @@ def main():
     parser.add_argument('--export-predictions',action='store_true')
     parser.add_argument('--audit-orientation',action='store_true',
                         help='Optional orientation error diagnostic from saved quaternions. AR always produces full object poses. Cost is recorded separately and in total observation processing.')
+    parser.add_argument('--no-assignment-plots',action='store_true',
+                        help='Skip generating chronological workpiece-robot assignment connection figures.')
+    parser.add_argument('--assignment-plot-mode',choices=['assign','all'],default='assign',
+                        help='assign: emit a figure on each new/reassignment (+ final state); all: every assignment state change.')
     parser.add_argument('--output-dir',type=Path,default=THIS/'results/live_isaac')
     parser.add_argument('--shutdown-mode',choices=['immediate','graceful'],default='immediate')
     args = parser.parse_args()
@@ -257,10 +273,19 @@ def main():
         parser.error('--video-fps must be a positive divisor of 120')
     from assignment_pipeline import PipelineConfig
     from assignment_pipeline.export import new_output_directory
-    from conveyor_scene import UR5_ASSET
+    from conveyor_scene import ER7_ASSET, UR5_ASSET, normalize_robot_model
     from conveyor_scene.layout import build_layout
-    if args.robot_usd is None and not UR5_ASSET.is_file():
-        parser.error(f'Missing bundled UR5 asset: {UR5_ASSET}')
+    robot_model = normalize_robot_model(args.robot_model)
+    args.robot_model = robot_model
+    if args.robot_usd is None:
+        if robot_model == 'ur5' and not UR5_ASSET.is_file():
+            parser.error(f'Missing bundled UR5 asset: {UR5_ASSET}')
+        if robot_model == 'er7':
+            if not ER7_ASSET.is_file():
+                parser.error(f'Missing bundled ER7 URDF asset: {ER7_ASSET}')
+            er7_meshes = ER7_ASSET.parent / 'meshes'
+            if not er7_meshes.is_dir():
+                parser.error(f'Missing ER7 mesh directory: {er7_meshes}. Extract ER7_export/meshes/ from ER7_complete(1).zip into {er7_meshes}.')
     if args.seconds <= 0 or not math.isfinite(args.seconds) or args.observe_every_steps < 1:
         parser.error('Use positive duration and physics-step observation stride')
     values = json.loads(args.config.read_text(encoding='utf-8-sig')) if args.config else {}
@@ -273,6 +298,8 @@ def main():
         if getattr(args,name) is not None:
             values[name] = getattr(args,name)
     args.planner_options = values.pop('mr_storm', None)
+    if args.planner_options is not None:
+        args.planner_options['robot_model'] = robot_model
     if args.planning_mode is not None or args.neighbor_pruning is not None:
         if args.planner_options is None:
             parser.error('MR-STORM options require --config config.mrstorm.json')
@@ -299,10 +326,13 @@ def main():
         from conveyor_scene.isaac_scene import Scene
         source_paths = [Path(__file__).name]
         if args.robot_usd is None:
-            source_paths.append(UR5_ASSET.relative_to(THIS).as_posix())
+            source_paths.append((ER7_ASSET if robot_model == 'er7' else UR5_ASSET).relative_to(THIS).as_posix())
         if args.planner_options is not None:
-            source_paths.extend(['source_manifest.json', 'mr_storm/configs/O.yml', 'mr_storm/configs/ur5.yml',
-                                 'third_party/curobo/src/curobo/content/assets/robot/conveyor/ur5.urdf'])
+            robot_cfg_rel = 'mr_storm/configs/er7.yml' if robot_model == 'er7' else 'mr_storm/configs/ur5.yml'
+            robot_urdf_rel = ('third_party/curobo/src/curobo/content/assets/robot/conveyor/er7.urdf'
+                              if robot_model == 'er7' else
+                              'third_party/curobo/src/curobo/content/assets/robot/conveyor/ur5.urdf')
+            source_paths.extend(['source_manifest.json', 'mr_storm/configs/O.yml', robot_cfg_rel, robot_urdf_rel])
         for folder in ('assignment_pipeline', 'mr_storm', 'conveyor_scene', 'vendor/dynamic_grasp_toolkit'):
             source_paths.extend(path.relative_to(THIS).as_posix() for path in sorted((THIS/folder).rglob('*.py')))
         provenance = dict(configuration=vars(args),pipeline_config=config.to_dict(),warp_cache_path=str(cache),
@@ -312,9 +342,10 @@ def main():
         for count in args.robots:
             if scene is not None:
                 scene.world.stop(); World.clear_instance(); create_new_stage()
-            print(f'BUILDING_LIVE_SCENE robots={count} row_spacing={row_spacing}',flush=True)
+            print(f'BUILDING_LIVE_SCENE robots={count} robot_model={robot_model} row_spacing={row_spacing}',flush=True)
             scene = Scene(asset=args.robot_usd, seed=args.seed, n_robots=count, row_spacing=row_spacing,
-                          placement_enabled=(args.planner_options or {}).get('execution_mode') == 'intercept_place')
+                          placement_enabled=(args.planner_options or {}).get('execution_mode') == 'intercept_place',
+                          robot_model=robot_model)
             summary = run_scene(scene,app,output/f'robots_{count}',args,config)
             row = dict(robots=count,objects=summary['object_count'],belts=summary['metadata']['n_belts'],
                 observation_hz=summary['sample_hz'],observe_every_steps=args.observe_every_steps,

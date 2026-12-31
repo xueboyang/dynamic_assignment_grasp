@@ -86,12 +86,13 @@ class DeadlinePoseCost(PoseCost):
 
 
 class SingularityBoundCost(BoundCost):
-    """Add base-unwind safety and optional joint-space goal guidance to BoundCost."""
+    """Add robot-aware singularity safety and optional joint-space goal guidance to BoundCost."""
 
-    def __init__(self, config, singularity_weight, q1_limits=None):
+    def __init__(self, config, singularity_weight, q1_limits=None, robot_model='ur5'):
         super().__init__(config)
+        self.robot_model = str(robot_model).lower()
         self.singularity_weight = float(singularity_weight)
-        self.q1_limits = (float(q1_limits[0]), float(q1_limits[1])) if q1_limits is not None else None
+        self.q1_limits = (float(q1_limits[0]), float(q1_limits[1])) if (q1_limits is not None and self.robot_model == 'ur5') else None
         self.q_goal = None
         self.q_guide_weight = 0.
         self._guide_vec = None
@@ -107,38 +108,47 @@ class SingularityBoundCost(BoundCost):
     def forward(self, state_batch, retract_state=None, batch_retract_state_idx=None):
         cost = super().forward(state_batch, retract_state, batch_retract_state_idx)
         q = state_batch.position
-        if q.shape[-1] >= 1 and self.singularity_weight > 0.:
-            base_wind_pen = torch.relu(torch.abs(q[..., 0]) - 4.20).pow(2)
-            cost = cost + (15. * self.singularity_weight) * base_wind_pen
-        if q.shape[-1] >= 6 and self.singularity_weight > 0.:
-            wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 4.5).pow(2)
-            cost = cost + (15. * self.singularity_weight) * wrist3_wind_pen
-        if q.shape[-1] >= 2 and self.q1_limits is not None:
-            q1 = q[..., 1]
-            q1_lo, q1_hi = self.q1_limits
-            q1_viol = torch.relu(q1_lo - q1) + torch.relu(q1 - q1_hi)
-            w_scale = max(self.singularity_weight, 10.)
-            cost = cost + (2000. * w_scale) * q1_viol.pow(2) + (120. * w_scale) * q1_viol
-            if q.shape[-1] >= 3 and q1_lo >= -2.15:
-                # Keep elbow bent above straight-arm singularity and in the positive front-elbow-up branch
-                q2_flip_pen = torch.relu(0.38 - q[..., 2]).pow(2)
-                cost = cost + (800. * w_scale) * q2_flip_pen
-        if q.shape[-1] >= 3 and self.singularity_weight > 0.:
-            q1, q2 = q[..., 1], q[..., 2]
-            z_elbow_rel = -0.425 * torch.sin(q1)
-            z_wrist_rel = z_elbow_rel - 0.39225 * torch.sin(q1 + q2)
-            # 1) Keep elbow strictly above shoulder (valid for both base-rotated and overhead-flipped branches)
-            elbow_low_pen = torch.relu(0.18 - z_elbow_rel).pow(2)
-            # 2) Whenever the wrist is near conveyor/placement height (z_wrist_rel < 0.38 m),
-            #    enforce relative elbow-up (z_elbow_rel >= z_wrist_rel + 0.05 m).
-            #    During high overhead flip (z_wrist_rel > 0.55 m), low_wrist_mask -> 0 so flipping stays free.
-            low_wrist_mask = torch.sigmoid(14.0 * (0.38 - z_wrist_rel))
-            elbow_down_pen = low_wrist_mask * torch.relu(0.05 - (z_elbow_rel - z_wrist_rel)).pow(2)
-            cost = cost + (300. * self.singularity_weight) * elbow_low_pen + (250. * self.singularity_weight) * elbow_down_pen
-        if q.shape[-1] >= 5 and self.singularity_weight > 0.:
-            # Avoid UR5 wrist singularity (q4 -> 0 or +/-pi, where wrist_1 & wrist_3 align and lock up)
-            wrist_sing_pen = torch.relu(0.35 - torch.abs(torch.sin(q[..., 4]))).pow(2)
-            cost = cost + (80. * self.singularity_weight) * wrist_sing_pen
+        if self.robot_model == 'ur5':
+            if q.shape[-1] >= 1 and self.singularity_weight > 0.:
+                base_wind_pen = torch.relu(torch.abs(q[..., 0]) - 4.20).pow(2)
+                cost = cost + (15. * self.singularity_weight) * base_wind_pen
+            if q.shape[-1] >= 6 and self.singularity_weight > 0.:
+                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 4.5).pow(2)
+                cost = cost + (15. * self.singularity_weight) * wrist3_wind_pen
+            if q.shape[-1] >= 2 and self.q1_limits is not None:
+                q1 = q[..., 1]
+                q1_lo, q1_hi = self.q1_limits
+                q1_viol = torch.relu(q1_lo - q1) + torch.relu(q1 - q1_hi)
+                w_scale = max(self.singularity_weight, 10.)
+                cost = cost + (2000. * w_scale) * q1_viol.pow(2) + (120. * w_scale) * q1_viol
+                if q.shape[-1] >= 3 and q1_lo >= -2.15:
+                    # Keep elbow bent above straight-arm singularity and in the positive front-elbow-up branch
+                    q2_flip_pen = torch.relu(0.38 - q[..., 2]).pow(2)
+                    cost = cost + (800. * w_scale) * q2_flip_pen
+            if q.shape[-1] >= 3 and self.singularity_weight > 0.:
+                q1, q2 = q[..., 1], q[..., 2]
+                z_elbow_rel = -0.425 * torch.sin(q1)
+                z_wrist_rel = z_elbow_rel - 0.39225 * torch.sin(q1 + q2)
+                # 1) Keep elbow strictly above shoulder (valid for both base-rotated and overhead-flipped branches)
+                elbow_low_pen = torch.relu(0.18 - z_elbow_rel).pow(2)
+                # 2) Whenever the wrist is near conveyor/placement height (z_wrist_rel < 0.38 m),
+                #    enforce relative elbow-up (z_elbow_rel >= z_wrist_rel + 0.05 m).
+                #    During high overhead flip (z_wrist_rel > 0.55 m), low_wrist_mask -> 0 so flipping stays free.
+                low_wrist_mask = torch.sigmoid(14.0 * (0.38 - z_wrist_rel))
+                elbow_down_pen = low_wrist_mask * torch.relu(0.05 - (z_elbow_rel - z_wrist_rel)).pow(2)
+                cost = cost + (300. * self.singularity_weight) * elbow_low_pen + (250. * self.singularity_weight) * elbow_down_pen
+            if q.shape[-1] >= 5 and self.singularity_weight > 0.:
+                # Avoid UR5 wrist singularity (q4 -> 0 or +/-pi, where wrist_1 & wrist_3 align and lock up)
+                wrist_sing_pen = torch.relu(0.35 - torch.abs(torch.sin(q[..., 4]))).pow(2)
+                cost = cost + (80. * self.singularity_weight) * wrist_sing_pen
+        else:
+            if q.shape[-1] >= 6 and self.singularity_weight > 0.:
+                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 4.5).pow(2)
+                cost = cost + (15. * self.singularity_weight) * wrist3_wind_pen
+            if q.shape[-1] >= 5 and self.singularity_weight > 0.:
+                # Gentle spherical-wrist guard for ER7 (joint_4 and joint_6 align when joint_5 -> 0)
+                wrist_sing_pen = torch.relu(0.22 - torch.abs(torch.sin(q[..., 4]))).pow(2)
+                cost = cost + (40. * self.singularity_weight) * wrist_sing_pen
         if self.q_goal is not None and self.q_guide_weight > 0.:
             target = torch.as_tensor(self.q_goal, device=q.device, dtype=q.dtype)
             if self._guide_vec is None or self._guide_vec.device != q.device or self._guide_vec.dtype != q.dtype:
@@ -178,15 +188,18 @@ class NativeFleet:
         count = len(models)
         init_runtime_topics(robots_per_env=count)
         topics = get_topics().get_default_env()
-        robot_file = str(CONFIG/'ur5.yml')
+        self.robot_model = str(options.get('robot_model', 'ur5')).lower()
+        robot_file = str(CONFIG / ('er7.yml' if self.robot_model == 'er7' else 'ur5.yml'))
         robot = load_yaml(robot_file)['robot_cfg']
         kin = robot['kinematics']
         self.joints = kin['cspace']['joint_names']
         self.spheres = sum(map(len, kin['collision_spheres'].values()))
+        first_link = kin['collision_link_names'][0]
         print(json.dumps(dict(event='MRSTORM_NATIVE_CONFIG', native_file=__file__,
                               planner_file=str(Path(__file__).with_name('mpc_planner.py')),
+                              robot_model=self.robot_model,
                               robot_config=robot_file,
-                              shoulder_spheres=kin['collision_spheres']['shoulder_link'],
+                              shoulder_spheres=kin['collision_spheres'].get(first_link, []),
                               constraint_diagnostics=True)), flush=True)
         particle = load_yaml(str(CONFIG/'O.yml'))
         particle['model']['horizon'] = options['horizon']
@@ -227,9 +240,10 @@ class NativeFleet:
                                            safety_margin=dynamic['safety_margin'],
                                            prior_rule=dynamic['prior_rule'],
                                            neighbor_pruning=dynamic['neighbor_pruning'],
+                                           robot_model=self.robot_model,
                                            static_wait_avoidance=self.static_avoidance,
                                            static_priority_collision_ratio=self.static_priority_ratio if self.static_avoidance else None,
-                                           shoulder_lift_limits=options.get('shoulder_lift_limits'))
+                                           shoulder_lift_limits=options.get('shoulder_lift_limits') if self.robot_model == 'ur5' else None)
         print(json.dumps(dict(event='MRSTORM_COST_CONFIG', **self.effective_cost_options)), flush=True)
         self.neighbors = [[j for j in range(count) if j != i] for i in range(count)]
         for i, name in enumerate(self.names):
@@ -262,14 +276,15 @@ class NativeFleet:
                 self.deadline_costs[name] = cost
             singularity_weight = float(options.get('singularity_weight', 0.))
             joint_guide_weight = float(options.get('joint_guide_weight', 6.))
-            q1_limits = options.get('shoulder_lift_limits')
+            q1_limits = options.get('shoulder_lift_limits') if self.robot_model == 'ur5' else None
             if (singularity_weight > 0. or joint_guide_weight > 0. or q1_limits is not None) and hasattr(rollout, 'bound_cost') and rollout.bound_cost.enabled:
-                bound_cost = SingularityBoundCost(deepcopy(rollout.cost_cfg.bound_cfg), singularity_weight, q1_limits=q1_limits)
+                bound_cost = SingularityBoundCost(deepcopy(rollout.cost_cfg.bound_cfg), singularity_weight,
+                                                  q1_limits=q1_limits, robot_model=self.robot_model)
                 rollout.bound_cost = bound_cost
                 self.bound_costs[name] = bound_cost
             predictor = planner.get_col_pred()
             if predictor is None or predictor.robot_id != i or planner.ordered_j_names != self.joints:
-                raise RuntimeError(f'{name}: inconsistent dynamic obstacle context or UR5 joint order')
+                raise RuntimeError(f'{name}: inconsistent dynamic obstacle context or {self.robot_model.upper()} joint order')
             self.planners[name] = planner
             self._check_calibration(name, models[name])
         if self.mode == 'async':
