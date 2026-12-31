@@ -144,15 +144,20 @@ class SingularityBoundCost(BoundCost):
         else:
             if q.shape[-1] >= 4 and self.singularity_weight > 0.:
                 # Keep ER7 joint_4 away from +/-pi wraparound and hard limits (+/-3.316)
-                j4_wind_pen = torch.relu(torch.abs(q[..., 3]) - 2.2).pow(2)
+                j4_wind_pen = torch.relu(torch.abs(q[..., 3]) - 2.0).pow(2)
                 cost = cost + (25. * self.singularity_weight) * j4_wind_pen
             if q.shape[-1] >= 6 and self.singularity_weight > 0.:
-                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 4.0).pow(2)
+                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 3.8).pow(2)
                 cost = cost + (15. * self.singularity_weight) * wrist3_wind_pen
             if q.shape[-1] >= 5 and self.singularity_weight > 0.:
                 # Gentle spherical-wrist guard for ER7 (joint_4 and joint_6 align when joint_5 -> 0)
-                wrist_sing_pen = torch.relu(0.22 - torch.abs(torch.sin(q[..., 4]))).pow(2)
+                wrist_sing_pen = torch.relu(0.20 - torch.abs(torch.sin(q[..., 4]))).pow(2)
                 cost = cost + (40. * self.singularity_weight) * wrist_sing_pen
+            dq = getattr(state_batch, 'velocity', None)
+            if dq is not None and self.singularity_weight > 0.:
+                # Soft speed margin well below URDF velocity bounds (4.5 / 5.5 rad/s) so MPPI stays smooth
+                vel_soft = torch.relu(torch.abs(dq) - 2.8).pow(2).sum(dim=-1)
+                cost = cost + (12. * self.singularity_weight) * vel_soft
         if self.q_goal is not None and self.q_guide_weight > 0.:
             target = torch.as_tensor(self.q_goal, device=q.device, dtype=q.dtype)
             if self._guide_vec is None or self._guide_vec.device != q.device or self._guide_vec.dtype != q.dtype:

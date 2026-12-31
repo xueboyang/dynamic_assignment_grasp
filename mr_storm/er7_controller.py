@@ -206,14 +206,13 @@ class ER7GraspPlanner(GraspPlanner):
                 pos_e, rot_e = errors(self.poses[name], aligned_goal)
                 command['position_error_m'] = pos_e
                 command['rotation_error_rad'] = rot_e
-            base_w = max(float(self.options.get('joint_guide_weight', 8.0)), 8.0)
             if phase in ('intercept', 'transfer'):
-                # Strong closed-form guidance keeps spherical wrist calm and aligned
-                w = base_w * 1.8 if (command['position_error_m'] > 0.06 or command['rotation_error_rad'] > 0.20) else base_w * 0.9
+                # Strong closed-form guidance keeps spherical wrist calm and aligned with pose cost (350/220)
+                w = 45.0 if (command['position_error_m'] > 0.06 or command['rotation_error_rad'] > 0.20) else 15.0
             elif phase in ('descend', 'lift'):
-                w = base_w * 0.8
+                w = 12.0
             else:
-                w = base_w * 0.5
+                w = 8.0
             command['q_goal'] = q_goal
             command['q_guide_weight'] = w
         return command

@@ -116,5 +116,6 @@ robot_cfg:
       retract_config: [0.0000, -0.1500, 0.2000, 0.0000, 1.5208, 0.0000]
       null_space_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
       cspace_distance_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-      max_jerk: 300.0
-      max_acceleration: 8.0
+      max_jerk: 35.0
+      max_acceleration: 5.0
+      position_limit_clip: 0.1
