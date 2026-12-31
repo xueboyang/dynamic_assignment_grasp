@@ -39,7 +39,19 @@ def _import_urdf_to_usd(urdf_path, dest_usd=None):
     import_config.make_default_prim = True
     import_config.self_collision = False
     import_config.create_physics_scene = False
-    import_config.default_drive_type = 1
+    drive_type = None
+    for mod_name in ('isaacsim.asset.importer.urdf', 'omni.importer.urdf'):
+        try:
+            mod = __import__(mod_name, fromlist=['_urdf'])
+            enum_cls = mod._urdf.UrdfJointTargetType
+            drive_type = getattr(enum_cls, 'JOINT_DRIVE_POSITION', enum_cls(1))
+            break
+        except Exception:
+            continue
+    if drive_type is not None:
+        import_config.default_drive_type = drive_type
+    elif hasattr(import_config, 'set_default_drive_type'):
+        import_config.set_default_drive_type(1)
     import_config.default_drive_strength = 1.0e4
     import_config.default_position_drive_damping = 1.0e3
     status, imported = omni.kit.commands.execute(
