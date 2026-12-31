@@ -143,7 +143,7 @@ def add_grid_background(stage, extent=15., spacing=.5, major_every=4):
 
 
 class ArmUnit:
-    """One robot arm (UR5 with parallel gripper, or ER7 with tool0803 suction TCP)."""
+    """One robot arm (UR5 or ER7) with its mounted parallel-jaw gripper."""
     def __init__(self, world, asset, prim_path, base_pose, *, robot_model='ur5', scene_objects=None):
         self.world = world
         self.stage = stage = get_current_stage()
@@ -151,7 +151,7 @@ class ArmUnit:
         self.robot_model = normalize_robot_model(robot_model)
         self.arm_names = ER7_ARM_NAMES if self.robot_model == 'er7' else ARM_NAMES
         self.ready_q = ER7_READY if self.robot_model == 'er7' else UR5_READY
-        self.has_fingers = (self.robot_model == 'ur5')
+        self.has_fingers = True
         self._scene_objects = scene_objects
         self._suction_joint_path = prim_path + '/suction_attach_joint'
         self._attached_object = None
@@ -182,9 +182,20 @@ class ArmUnit:
         wrist = stage.GetPrimAtPath(self.joints[-1].GetBody1Rel().GetTargets()[0])
         self.wrist_prim = wrist
         if self.has_fingers:
-            tools = [p for p in children if p.GetName() == 'tool0']
-            self.tool_frame = tools[0] if tools else wrist
-            tool_world = world_matrix(self.tool_frame)
+            tool_name = 'tool0' if self.robot_model == 'ur5' else 'flange'
+            tools = [p for p in children if p.GetName() == tool_name]
+            if tools:
+                self.tool_frame = tools[0]
+                tool_world = world_matrix(self.tool_frame)
+                self.tcp_offset = transform(np.eye(3), [0, 0, 0.09])
+            elif self.robot_model == 'er7':
+                self.tool_frame = wrist
+                tool_world = world_matrix(wrist) @ transform(np.eye(3), [0, 0, 0.08])
+                self.tcp_offset = transform(np.eye(3), [0, 0, 0.17])
+            else:
+                self.tool_frame = wrist
+                tool_world = world_matrix(self.tool_frame)
+                self.tcp_offset = transform(np.eye(3), [0, 0, 0.09])
             palm = rigid_box(stage, prim_path+'/gripper_palm', tool_world,
                              (0.13, 0.04, 0.03), mass=0.18)
             attach_joint(stage, prim_path+'/gripper_mount', UsdPhysics.FixedJoint,
@@ -202,7 +213,6 @@ class ArmUnit:
                 drive.CreateTypeAttr('force')
                 drive.CreateStiffnessAttr(3000.); drive.CreateDampingAttr(100.)
                 drive.CreateMaxForceAttr(40.); drive.CreateTargetPositionAttr(0.)
-            self.tcp_offset = transform(np.eye(3), [0, 0, 0.09])
         else:
             # ER7 with bundled tool0803: resolve suction_tcp_link directly, or fall back to flange/link_6 offset.
             suction_prims = [p for p in children if p.GetName() == 'suction_tcp_link']

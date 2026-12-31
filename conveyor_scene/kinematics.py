@@ -7,9 +7,9 @@ UR5_HOME = np.array([0., -1.57, 1.57, -1.57, -1.57, 0.])
 # Wrist rotation about tool Z keeps TCP position fixed and aligns the finger
 # closing axis perpendicular to conveyor +Y for both opposing arm bases.
 UR5_READY = UR5_HOME + np.array([0., 0., 0., 0., 0., np.pi/2])
-# Estun iER7-910-MI with tool0803 suction_tcp_link pointing straight down (-Z)
-# at local pos [0.432, -0.005, 0.608] m, centered inside all 6 joint limits.
-ER7_READY = np.array([0., -0.30, 0.25, 0., 0.8354, np.pi/2])
+# Estun iER7-910-MI with straight parallel-jaw gripper on flange (TCP pointing
+# straight down -Z at local pos [0.422, 0.0, 0.664] m, well inside joint limits).
+ER7_READY = np.array([0., -0.15, 0.20, 0., 1.5208, 0.])
 
 
 def transform(rotation, translation):
