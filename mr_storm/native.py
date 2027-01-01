@@ -143,8 +143,8 @@ class SingularityBoundCost(BoundCost):
                 cost = cost + (80. * self.singularity_weight) * wrist_sing_pen
         else:
             if q.shape[-1] >= 4 and self.singularity_weight > 0.:
-                # Keep ER7 joint_4 centered near 0 (suppresses spherical-wrist internal spin)
-                cost = cost + (15. * self.singularity_weight) * q[..., 3].pow(2)
+                # Gently keep ER7 joint_4 centered near 0 without fighting tilted grasp orientations
+                cost = cost + (6. * self.singularity_weight) * q[..., 3].pow(2)
             if q.shape[-1] >= 6 and self.singularity_weight > 0.:
                 wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 2.2).pow(2)
                 cost = cost + (20. * self.singularity_weight) * wrist3_wind_pen
@@ -154,10 +154,10 @@ class SingularityBoundCost(BoundCost):
                 cost = cost + (50. * self.singularity_weight) * wrist_sing_pen
             dq = getattr(state_batch, 'velocity', None)
             if dq is not None and self.singularity_weight > 0.:
-                # Dampen q4/q6 coupled wrist spin and keep velocity safely below 2.0-2.4 rad/s bounds
+                # Mildly dampen q4/q6 wrist spin and keep velocity safely below 3.0-3.5 rad/s bounds
                 wrist_spin = dq[..., 3].pow(2) + dq[..., 5].pow(2)
-                vel_soft = torch.relu(torch.abs(dq) - 1.8).pow(2).sum(dim=-1)
-                cost = cost + (8. * self.singularity_weight) * wrist_spin + (20. * self.singularity_weight) * vel_soft
+                vel_soft = torch.relu(torch.abs(dq) - 2.6).pow(2).sum(dim=-1)
+                cost = cost + (2.5 * self.singularity_weight) * wrist_spin + (10. * self.singularity_weight) * vel_soft
         if self.q_goal is not None and self.q_guide_weight > 0.:
             target = torch.as_tensor(self.q_goal, device=q.device, dtype=q.dtype)
             if self._guide_vec is None or self._guide_vec.device != q.device or self._guide_vec.dtype != q.dtype:
@@ -234,9 +234,9 @@ class NativeFleet:
             particle['cost']['bound_cfg']['null_space_weight'][0] = float(options['null_space_weight'])
         if self.robot_model == 'er7':
             # ER7 spherical-wrist MPPI tuning (UR5 particle parameters remain untouched)
-            particle['mppi']['init_cov'] = float(options.get('er7_init_cov', 0.25))
-            particle['cost']['bound_cfg']['smooth_weight'][1] = max(float(particle['cost']['bound_cfg']['smooth_weight'][1]), 18.0)
-            particle['cost']['bound_cfg']['null_space_weight'][0] = max(float(particle['cost']['bound_cfg']['null_space_weight'][0]), 2.0)
+            particle['mppi']['init_cov'] = float(options.get('er7_init_cov', 0.35))
+            particle['cost']['bound_cfg']['smooth_weight'][1] = max(float(particle['cost']['bound_cfg']['smooth_weight'][1]), 7.0)
+            particle['cost']['bound_cfg']['null_space_weight'][0] = max(float(particle['cost']['bound_cfg']['null_space_weight'][0]), 0.8)
         if 'primitive_collision_activation_distance' in options:
             particle['cost']['primitive_collision_cfg']['activation_distance'] = float(
                 options['primitive_collision_activation_distance'])

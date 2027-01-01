@@ -114,8 +114,8 @@ robot_cfg:
     cspace:
       joint_names: ["joint_1", "joint_2", "joint_3", "joint_4", "joint_5", "joint_6"]
       retract_config: [0.0000, -0.1500, 0.2000, 0.0000, 1.5208, 0.0000]
-      null_space_weight: [0.5, 0.5, 0.5, 6.0, 1.5, 2.5]
-      cspace_distance_weight: [1.0, 1.0, 1.0, 2.5, 1.5, 1.5]
-      max_jerk: 30.0
-      max_acceleration: 4.0
+      null_space_weight: [0.25, 0.25, 0.25, 3.0, 0.8, 1.2]
+      cspace_distance_weight: [1.0, 1.0, 1.0, 1.8, 1.2, 1.2]
+      max_jerk: 80.0
+      max_acceleration: 8.0
       position_limit_clip: 0.05

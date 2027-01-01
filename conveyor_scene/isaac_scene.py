@@ -181,7 +181,7 @@ class ArmUnit:
         self.joints = [UsdPhysics.RevoluteJoint(joints[n]) for n in self.arm_names]
         if self.robot_model == 'er7':
             for idx, joint in enumerate(self.joints):
-                stiffness, damping, max_force = (1200.0, 120.0, 400.0) if idx < 3 else (400.0, 40.0, 150.0)
+                stiffness, damping, max_force = (2500.0, 200.0, 450.0) if idx < 3 else (800.0, 70.0, 150.0)
                 drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), 'angular')
                 drive.CreateTypeAttr('force')
                 drive.CreateStiffnessAttr(stiffness)
