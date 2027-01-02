@@ -228,6 +228,10 @@ class NativeFleet:
             particle['cost']['pose_cfg']['weight'][3] = float(options['position_alpha'])
         if 'smooth_acc_weight' in options:
             particle['cost']['bound_cfg']['smooth_weight'][1] = float(options['smooth_acc_weight'])
+        if 'smooth_jerk_weight' in options:
+            particle['cost']['bound_cfg']['smooth_weight'][2] = float(options['smooth_jerk_weight'])
+        if 'jerk_bound_weight' in options:
+            particle['cost']['bound_cfg']['weight'][3] = float(options['jerk_bound_weight'])
         if 'stop_weight' in options:
             particle['cost']['stop_cfg']['weight'] = float(options['stop_weight'])
         if 'null_space_weight' in options:
@@ -248,6 +252,8 @@ class NativeFleet:
             dynamic['safety_margin'] = float(options['safety_margin'])
         self.effective_cost_options = dict(pose_weight=list(particle['cost']['pose_cfg']['weight']),
                                            smooth_acc_weight=particle['cost']['bound_cfg']['smooth_weight'][1],
+                                           smooth_jerk_weight=particle['cost']['bound_cfg']['smooth_weight'][2],
+                                           jerk_bound_weight=particle['cost']['bound_cfg']['weight'][3],
                                            stop_weight=particle['cost']['stop_cfg']['weight'],
                                            null_space_weight=particle['cost']['bound_cfg']['null_space_weight'][0],
                                            primitive_collision_activation_distance=particle['cost']['primitive_collision_cfg']['activation_distance'],
