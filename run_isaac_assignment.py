@@ -224,6 +224,12 @@ def run_scene(scene, app, output, args, config):
                 )
             except Exception as exc:
                 summary['assignment_sequence_plots'] = {'error': str(exc)}
+        if not args.no_joint_plots and (output/'joint_trajectories.jsonl').is_file():
+            try:
+                from assignment_pipeline.joint_kinematics_plots import export_joint_kinematics_plots
+                summary['joint_kinematics_plots'] = export_joint_kinematics_plots(output)
+            except Exception as exc:
+                summary['joint_kinematics_plots'] = {'error': str(exc)}
         write_json(output/'summary.json',summary)
         return summary
 
@@ -268,6 +274,8 @@ def main():
                         help='Skip generating chronological workpiece-robot assignment connection figures.')
     parser.add_argument('--assignment-plot-mode',choices=['assign','all'],default='assign',
                         help='assign: emit a figure on each new/reassignment (+ final state); all: every assignment state change.')
+    parser.add_argument('--no-joint-plots',action='store_true',
+                        help='Skip generating per-robot joint position/velocity/acceleration/jerk/snap curves and CSVs.')
     parser.add_argument('--output-dir',type=Path,default=THIS/'results/live_isaac')
     parser.add_argument('--shutdown-mode',choices=['immediate','graceful'],default='immediate')
     args = parser.parse_args()
