@@ -251,6 +251,6 @@ robot_cfg:
       - 1.0
       - 1.0
       - 1.0
-      max_jerk: 35.0
+      max_jerk: 80.0
       max_acceleration: 5.0
       position_limit_clip: 0.1

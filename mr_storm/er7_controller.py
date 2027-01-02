@@ -173,11 +173,15 @@ class ER7GraspPlanner(GraspPlanner):
             if q_sol is not None:
                 return q_sol, cand
         best_idx, best_q, best_goal, best_cost = None, None, goal_world, float('inf')
+        cur_pose = self.poses.get(name) if getattr(self, 'poses', None) else None
         for idx, cand in enumerate(candidates):
             q_sol = er7_analytic_ik(inv_base @ cand, q_cur, lower=lo, upper=hi)
             if q_sol is None:
                 continue
             cost = float(np.sum(_ER7_BRANCH_WEIGHTS * (q_sol - q_cur) ** 2)) + 0.25 * float(q_sol[3] ** 2)
+            if cur_pose is not None:
+                _, rot_e = errors(cur_pose, cand)
+                cost += 1.2 * float(rot_e ** 2)
             if cost < best_cost:
                 best_idx, best_cost, best_q, best_goal = idx, cost, q_sol, cand
         if allow_jaw_flip and lock_key is not None and best_idx is not None:
