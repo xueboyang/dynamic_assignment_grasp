@@ -13,7 +13,7 @@
     <child link="link_1" />
     <origin rpy="0 0 0" xyz="0 0 0.391" />
     <axis xyz="0 0 -1" />
-    <limit effort="500" lower="-2.60" upper="2.60" velocity="3.2" />
+    <limit effort="500" lower="-2.90" upper="2.90" velocity="3.2" />
   </joint>
   <link name="link_1" />
   <joint name="joint_2" type="revolute">
@@ -53,7 +53,7 @@
     <child link="link_6" />
     <origin rpy="0 0 0" xyz="0 0 0" />
     <axis xyz="0 0 -1" />
-    <limit effort="150" lower="-2.60" upper="2.60" velocity="3.5" />
+    <limit effort="150" lower="-3.80" upper="3.80" velocity="3.5" />
   </joint>
   <link name="link_6" />
   <link name="flange" />

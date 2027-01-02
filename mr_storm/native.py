@@ -144,9 +144,9 @@ class SingularityBoundCost(BoundCost):
         else:
             if q.shape[-1] >= 4 and self.singularity_weight > 0.:
                 # Gently keep ER7 joint_4 centered near 0 without fighting tilted grasp orientations
-                cost = cost + (6. * self.singularity_weight) * q[..., 3].pow(2)
+                cost = cost + (2. * self.singularity_weight) * q[..., 3].pow(2)
             if q.shape[-1] >= 6 and self.singularity_weight > 0.:
-                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 2.2).pow(2)
+                wrist3_wind_pen = torch.relu(torch.abs(q[..., 5]) - 3.4).pow(2)
                 cost = cost + (20. * self.singularity_weight) * wrist3_wind_pen
             if q.shape[-1] >= 5 and self.singularity_weight > 0.:
                 # Keep ER7 joint_5 strictly in the positive non-singular branch (> 0.22 rad)

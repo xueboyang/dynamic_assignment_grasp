@@ -25,9 +25,9 @@ _ER7_L_FORE = float(np.hypot(_ER7_D_OFF, _ER7_D4))
 _ER7_PHI_FORE = float(np.arctan2(_ER7_D_OFF, _ER7_D4))
 _ER7_TCP_Z = 0.17  # 0.08 m (link_6 -> flange) + 0.09 m (flange -> parallel-jaw TCP)
 
-# Tightened single-branch planning limits matching er7.urdf (eliminates q5<0 wrist flip & q4/q6 spinning)
-_ER7_LOWER = np.array([-2.55, -1.20, -2.15, -1.30, 0.17, -2.50], dtype=float)
-_ER7_UPPER = np.array([ 2.55,  2.10,  1.05,  1.30, 1.98,  2.50], dtype=float)
+# Single-branch planning limits matching er7.urdf (full j1/j6 reach for multi-belt layouts, q5>0 non-flip)
+_ER7_LOWER = np.array([-2.85, -1.20, -2.15, -1.30, 0.17, -3.75], dtype=float)
+_ER7_UPPER = np.array([ 2.85,  2.10,  1.05,  1.30, 1.98,  3.75], dtype=float)
 _ER7_BRANCH_WEIGHTS = np.array([1.8, 1.5, 1.2, 1.4, 1.0, 0.45], dtype=float)
 
 
@@ -133,8 +133,8 @@ def er7_analytic_ik(goal_local, q_cur, lower=None, upper=None, prefer_front=True
         wrist_sing = 1.2 * max(0.0, 0.25 - abs(float(np.sin(q[4])))) ** 2
         # Prefer elbow-up branch (q2 > -0.7 keeps forearm above straight-down)
         elbow_pen = 4.0 if q[2] < -0.7 else 0.0
-        # Penalize winding joint_6 far past +/-pi
-        j6_wind = 0.15 * max(0.0, abs(float(q[5])) - 2.8) ** 2
+        # Penalize winding joint_6 far past +/-3.3 rad
+        j6_wind = 0.15 * max(0.0, abs(float(q[5])) - 3.3) ** 2
         return dist + wrist_flip + wrist_sing + elbow_pen + j6_wind
 
     return min(sols, key=_score)
@@ -148,9 +148,10 @@ class ER7GraspPlanner(GraspPlanner):
         er7_options['robot_model'] = 'er7'
         # Disable UR5-specific shoulder_lift_limits on ER7
         er7_options.pop('shoulder_lift_limits', None)
+        self._jaw_flip_lock = {}
         super().__init__(workspaces, layout, config, er7_options, initial_states, hz, object_count, scene=scene)
 
-    def _er7_joint_guide(self, name, goal_world, allow_jaw_flip=True):
+    def _er7_joint_guide(self, name, goal_world, allow_jaw_flip=True, lock_key=None):
         """Compute exact closed-form 6-DOF ER7 joint target for a world TCP goal."""
         if not getattr(self, 'bases', None) or name not in self.bases or name not in getattr(self, 'states', {}):
             return None, goal_world
@@ -162,16 +163,27 @@ class ER7GraspPlanner(GraspPlanner):
             flipped = goal_world.copy()
             flipped[:3, :3] = goal_world[:3, :3] @ np.diag([-1.0, -1.0, 1.0])
             candidates.append(flipped)
-        best_q, best_goal, best_cost = None, goal_world, float('inf')
         lo = np.maximum(np.asarray(model.limits.lower, dtype=float), _ER7_LOWER)
         hi = np.minimum(np.asarray(model.limits.upper, dtype=float), _ER7_UPPER)
-        for cand in candidates:
+        # Honor locked jaw orientation for this (robot, task, phase) to prevent 180-deg flip oscillation
+        locked_idx = self._jaw_flip_lock.get(lock_key) if (allow_jaw_flip and lock_key is not None) else None
+        if locked_idx is not None and locked_idx < len(candidates):
+            cand = candidates[locked_idx]
+            q_sol = er7_analytic_ik(inv_base @ cand, q_cur, lower=lo, upper=hi)
+            if q_sol is not None:
+                return q_sol, cand
+        best_idx, best_q, best_goal, best_cost = None, None, goal_world, float('inf')
+        for idx, cand in enumerate(candidates):
             q_sol = er7_analytic_ik(inv_base @ cand, q_cur, lower=lo, upper=hi)
             if q_sol is None:
                 continue
             cost = float(np.sum(_ER7_BRANCH_WEIGHTS * (q_sol - q_cur) ** 2)) + 0.25 * float(q_sol[3] ** 2)
             if cost < best_cost:
-                best_cost, best_q, best_goal = cost, q_sol, cand
+                best_idx, best_cost, best_q, best_goal = idx, cost, q_sol, cand
+        if allow_jaw_flip and lock_key is not None and best_idx is not None:
+            if len(self._jaw_flip_lock) > 256:
+                self._jaw_flip_lock.clear()
+            self._jaw_flip_lock[lock_key] = best_idx
         return best_q, best_goal
 
     def _transit_waypoint(self, name, goal, *, r_min=.44, r_max=.52, z_min=.52, avoid_base=False):
@@ -201,7 +213,8 @@ class ER7GraspPlanner(GraspPlanner):
         phase = command['phase']
         goal = command['goal']
         allow_flip = phase in ('intercept', 'transfer', 'lift')
-        q_goal, aligned_goal = self._er7_joint_guide(name, goal, allow_jaw_flip=allow_flip)
+        lock_key = (name, getattr(task, 'task_id', id(task)), phase)
+        q_goal, aligned_goal = self._er7_joint_guide(name, goal, allow_jaw_flip=allow_flip, lock_key=lock_key)
         if q_goal is not None:
             if allow_flip:
                 command['goal'] = aligned_goal
@@ -209,8 +222,8 @@ class ER7GraspPlanner(GraspPlanner):
                 command['position_error_m'] = pos_e
                 command['rotation_error_rad'] = rot_e
             if phase in ('intercept', 'transfer'):
-                # Strong closed-form guidance keeps spherical wrist calm and aligned with pose cost (350/220)
-                w = 45.0 if (command['position_error_m'] > 0.06 or command['rotation_error_rad'] > 0.20) else 15.0
+                # Strong closed-form guidance when far; lighter near target for crisp pose convergence
+                w = 45.0 if (command['position_error_m'] > 0.06 or command['rotation_error_rad'] > 0.20) else 8.0
             elif phase in ('descend', 'lift'):
                 w = 12.0
             else:
